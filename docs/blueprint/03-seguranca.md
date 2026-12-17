@@ -33,6 +33,12 @@ Aplicações LLM (2025) e LGPD (Lei 13.709/2018).
 
 ## Autenticação do cliente (entrada)
 
+> **Atualização (ADR-0006/0007/0008, 2026-12-17):** a autenticação adotada é por **token pessoal
+> opaco emitido pelo MCP e vinculado ao usuário do Entra ID**, e o acesso (tools, campos,
+> máscaras, limites) vem de **perfis em PostgreSQL** editados por uma UI (Fase 1B). Onde esta
+> seção fala em JWT, `aud` e escopos, vale o modelo dos ADRs 0006–0008; a regra de nunca repassar
+> token ao Sankhya permanece. O desenho OAuth abaixo fica como evolução possível.
+
 O servidor é um **OAuth 2.1 Resource Server**, conforme a especificação MCP:
 
 - Publica `/.well-known/oauth-protected-resource` (RFC 9728) com `resource`,

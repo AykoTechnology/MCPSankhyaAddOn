@@ -6,13 +6,14 @@ import { ToolError } from "../sankhya/errors.js";
 import type { SankhyaClient } from "../sankhya/client.js";
 import { type ServiceKey, resolveService } from "../sankhya/services.js";
 import type { Auditor } from "../telemetry/audit.js";
+import { type Grant, applyMask } from "../policy/grants.js";
 
 export const MAX_RESPONSE_BYTES = 25_600;
 
 export interface ToolDeps {
   client: SankhyaClient;
   auditor: Auditor;
-  /** Phase 0: fixed local actor. Phase 1: `sub` of the validated token. */
+  /** Id of the authenticated user (never the token). */
   actor: () => string;
 }
 
@@ -52,6 +53,17 @@ export function checkFilters(input: Record<string, unknown>, rule: FilterRule): 
   }
 }
 
+/** Keeps only granted fields and applies the profile's masks. */
+function restrict<T extends Record<string, unknown>>(item: T, grant: Grant): T {
+  const out: Record<string, unknown> = {};
+  for (const [field, value] of Object.entries(item)) {
+    if (!grant.fields.has(field)) continue;
+    const mask = grant.masks[field];
+    out[field] = mask ? applyMask(mask, value) : value;
+  }
+  return out as T;
+}
+
 function errorResult(error: ToolError): CallToolResult {
   return {
     isError: true,
@@ -63,9 +75,15 @@ export function registerTool<S extends z.ZodRawShape, I extends z.ZodRawShape>(
   server: McpServer,
   def: ToolDefinition<S, I>,
   deps: ToolDeps,
+  grant: Grant,
 ): void {
+  // The output schema only declares the fields this user may see.
+  const granted = Object.fromEntries(
+    Object.entries(def.item).filter(([field]) => grant.fields.has(field)),
+  ) as I;
+  const maxRecords = Math.min(def.maxRecords, grant.maxRecords ?? def.maxRecords);
   const outputShape = {
-    items: z.array(z.object(def.item)),
+    items: z.array(z.object(granted)),
     total: z.number().int(),
     truncated: z.boolean(),
     source: z.object({ service: z.string(), queriedAt: z.string() }),
@@ -104,9 +122,11 @@ export function registerTool<S extends z.ZodRawShape, I extends z.ZodRawShape>(
         const rows = await deps.client.get(def.service, request);
 
         // Defence in depth: drop credentials/restricted keys before projecting anything.
-        const projected = (stripBlocked(rows) as Record<string, unknown>[]).map(def.project);
+        const projected = (stripBlocked(rows) as Record<string, unknown>[]).map((r) =>
+          restrict(def.project(r), grant),
+        );
         const total = projected.length;
-        let items = projected.slice(0, def.maxRecords);
+        let items = projected.slice(0, maxRecords);
         truncated = items.length < total;
         while (items.length > 1 && Buffer.byteLength(JSON.stringify(items)) > MAX_RESPONSE_BYTES) {
           items = items.slice(0, -1);

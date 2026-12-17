@@ -3,6 +3,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it, vi } from "vitest";
 import type { SankhyaClient } from "../../src/sankhya/client.js";
 import { createMcpServer } from "../../src/server.js";
+import { fullGrants } from "../../src/tools/catalog.js";
 import { Auditor } from "../../src/telemetry/audit.js";
 import { createLogger } from "../../src/telemetry/logger.js";
 
@@ -13,7 +14,7 @@ async function connect(rows: Record<string, unknown>[] = []) {
     auditor: new Auditor(createLogger("silent"), "0123456789abcdef0123456789abcdef"),
     actor: () => "test",
   };
-  const server = createMcpServer(deps);
+  const server = createMcpServer(deps, fullGrants());
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test", version: "0" });
   await Promise.all([server.connect(a), client.connect(b)]);

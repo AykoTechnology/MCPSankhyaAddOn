@@ -27,13 +27,26 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-/** DNS-rebinding defence: only loopback Host values, and no browser Origin at all. */
-export function isAllowedRequest(req: IncomingMessage): boolean {
+/** DNS-rebinding defence: only loopback or configured Host values, and no browser Origin at all. */
+export function isAllowedRequest(
+  req: IncomingMessage,
+  allowedHosts: readonly string[] = [],
+): boolean {
   if (req.headers.origin !== undefined) return false;
   const host = req.headers.host;
   if (!host) return false;
-  const name = host.startsWith("[") ? host.slice(1, host.indexOf("]")) : (host.split(":")[0] ?? "");
-  return LOOPBACK.has(name);
+  const name = (
+    host.startsWith("[") ? host.slice(1, host.indexOf("]")) : (host.split(":")[0] ?? "")
+  ).toLowerCase();
+  return LOOPBACK.has(name) || allowedHosts.includes(name);
+}
+
+function bearerToken(req: IncomingMessage): string | undefined {
+  const header = req.headers.authorization;
+  if (!header) return undefined;
+  const [scheme, value, extra] = header.split(" ");
+  if (scheme?.toLowerCase() !== "bearer" || !value || extra !== undefined) return undefined;
+  return value;
 }
 
 export function createHttpServer(app: App): Server {
@@ -53,7 +66,7 @@ export function createHttpServer(app: App): Server {
   return createServer((req, res) => {
     void (async () => {
       try {
-        if (!isAllowedRequest(req)) {
+        if (!isAllowedRequest(req, app.config.allowedHosts)) {
           json(res, 403, { error: "forbidden" });
           return;
         }
@@ -77,8 +90,22 @@ export function createHttpServer(app: App): Server {
             rpcError(res, 405, "Method not allowed.");
             return;
           }
+          const token = bearerToken(req);
+          const principal = token ? await app.auth.authenticate(token) : null;
+          if (!principal) {
+            res.setHeader("www-authenticate", 'Bearer realm="mcp-sankhya"');
+            rpcError(res, 401, "Authentication required.");
+            return;
+          }
+          if (principal.grants.size === 0) {
+            rpcError(res, 403, "No access profile assigned to this user.");
+            return;
+          }
           const body = await readBody(req);
-          const server = createMcpServer(app.deps);
+          const server = createMcpServer(
+            { ...app.deps, actor: () => principal.userId },
+            principal.grants,
+          );
           const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
           res.on("close", () => {
             void transport.close();
@@ -110,18 +137,7 @@ export function createHttpServer(app: App): Server {
 }
 
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("http.ts")) {
-  const app = createApp();
-  if (!LOOPBACK.has(app.config.host)) {
-    // Phase 0 has no user authentication (Phase 1: OAuth 2.1). A non-loopback bind is only
-    // acceptable inside a container whose port is published on the host loopback.
-    if (!app.config.allowUnauthenticatedBind) {
-      throw new Error(
-        `Phase 0 only binds to loopback; refusing MCP_HOST=${app.config.host}. ` +
-          "Containers must set MCP_ALLOW_UNAUTHENTICATED_BIND=true and publish -p 127.0.0.1:PORT:PORT.",
-      );
-    }
-    app.logger.warn("unauthenticated bind enabled: publish the port on the host loopback only");
-  }
+  const app = await createApp();
   const server = createHttpServer(app);
   server.listen(app.config.port, app.config.host, () => {
     app.logger.info({ host: app.config.host, port: app.config.port }, "http transport ready");

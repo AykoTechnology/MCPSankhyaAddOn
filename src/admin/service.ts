@@ -1,0 +1,231 @@
+import type { Db } from "../db/db.js";
+import {
+  DEFAULT_TOKEN_DAYS,
+  MAX_TOKEN_DAYS,
+  generateToken,
+  hashToken,
+  tokenPrefix,
+} from "../auth/tokens.js";
+import type { MaskKind } from "../policy/grants.js";
+
+export class AdminError extends Error {}
+
+export interface ProfileToolInput {
+  tool: string;
+  fields: string[];
+  maxRecords?: number;
+  masks?: Record<string, MaskKind>;
+}
+
+export interface UserInput {
+  tenantId: string;
+  oid: string;
+  upn: string;
+  displayName?: string;
+}
+
+/**
+ * Every write the management UI (phase 1B) will perform. Business rules live here so the CLI, the
+ * UI and the tests share one path. `catalog` is the code-declared boundary: profiles can only pick
+ * columns a tool declares, so the UI can never widen what a tool is able to return.
+ */
+export class AdminService {
+  constructor(
+    private readonly db: Db,
+    private readonly catalog: ReadonlyMap<string, readonly string[]>,
+    private readonly onChange: () => void = () => undefined,
+  ) {}
+
+  private async audit(
+    actor: string,
+    action: string,
+    target: string,
+    detail: object = {},
+  ): Promise<void> {
+    await this.db.query(
+      "insert into audit_log (actor, action, target, detail) values ($1, $2, $3, $4)",
+      [actor, action, target, JSON.stringify(detail)],
+    );
+  }
+
+  async upsertUser(input: UserInput, actor: string): Promise<string> {
+    const rows = await this.db.query<{ id: string }>(
+      `insert into users (tenant_id, entra_oid, upn, display_name, synced_at)
+       values ($1, $2, $3, $4, now())
+       on conflict (tenant_id, entra_oid)
+       do update set upn = excluded.upn, display_name = excluded.display_name, synced_at = now()
+       returning id`,
+      [input.tenantId, input.oid, input.upn, input.displayName ?? null],
+    );
+    const id = rows[0]?.id as string;
+    await this.audit(actor, "user.upsert", id);
+    return id;
+  }
+
+  /** Mirrors Entra: a disabled/removed account stops authenticating within the cache TTL. */
+  async setUserStatus(userId: string, status: "active" | "disabled", actor: string): Promise<void> {
+    await this.db.query("update users set status = $2 where id::text = $1", [userId, status]);
+    await this.audit(actor, "user.status", userId, { status });
+    this.onChange();
+  }
+
+  async setUserGroups(userId: string, groupIds: readonly string[], actor: string): Promise<void> {
+    await this.db.query("delete from user_groups where user_id::text = $1", [userId]);
+    for (const g of groupIds) {
+      await this.db.query("insert into user_groups (user_id, group_id) values ($1::uuid, $2)", [
+        userId,
+        g,
+      ]);
+    }
+    await this.audit(actor, "user.groups", userId, { count: groupIds.length });
+    this.onChange();
+  }
+
+  /** Creates or replaces a profile (full replacement of its tools). */
+  async saveProfile(
+    name: string,
+    description: string,
+    tools: readonly ProfileToolInput[],
+    actor: string,
+  ): Promise<string> {
+    if (!/^[a-z0-9][a-z0-9-]{1,62}$/.test(name)) {
+      throw new AdminError(
+        "Profile name must be lowercase letters, digits and dashes (2-63 chars).",
+      );
+    }
+    for (const t of tools) this.validateTool(t);
+
+    const rows = await this.db.query<{ id: string }>(
+      `insert into profiles (name, description, updated_by) values ($1, $2, $3)
+       on conflict (name) do update set description = excluded.description,
+         updated_by = excluded.updated_by, updated_at = now()
+       returning id`,
+      [name, description, actor],
+    );
+    const id = rows[0]?.id as string;
+    await this.db.query("delete from profile_tools where profile_id::text = $1", [id]);
+    for (const t of tools) {
+      await this.db.query(
+        `insert into profile_tools (profile_id, tool_name, fields, masks, max_records)
+         values ($1::uuid, $2, $3::jsonb, $4::jsonb, $5)`,
+        [id, t.tool, JSON.stringify(t.fields), JSON.stringify(t.masks ?? {}), t.maxRecords ?? null],
+      );
+    }
+    await this.audit(actor, "profile.save", name, { tools: tools.map((t) => t.tool) });
+    this.onChange();
+    return id;
+  }
+
+  private validateTool(t: ProfileToolInput): void {
+    const columns = this.catalog.get(t.tool);
+    if (!columns) throw new AdminError(`Unknown tool: ${t.tool}.`);
+    if (t.fields.length === 0) throw new AdminError(`Tool ${t.tool}: grant at least one field.`);
+    for (const f of t.fields) {
+      if (!columns.includes(f)) throw new AdminError(`Tool ${t.tool} has no field "${f}".`);
+    }
+    for (const f of Object.keys(t.masks ?? {})) {
+      if (!t.fields.includes(f))
+        throw new AdminError(`Tool ${t.tool}: mask on ungranted field "${f}".`);
+    }
+    if (
+      t.maxRecords !== undefined &&
+      !(Number.isInteger(t.maxRecords) && t.maxRecords >= 1 && t.maxRecords <= 100)
+    ) {
+      throw new AdminError(`Tool ${t.tool}: maxRecords must be 1-100.`);
+    }
+  }
+
+  async assign(
+    subject: { type: "user" | "group"; id: string },
+    profileName: string,
+    actor: string,
+  ): Promise<void> {
+    const profile = await this.db.query<{ id: string }>("select id from profiles where name = $1", [
+      profileName,
+    ]);
+    if (!profile[0]) throw new AdminError(`Unknown profile: ${profileName}.`);
+    await this.db.query(
+      `insert into assignments (subject_type, subject_id, profile_id) values ($1, $2, $3::uuid)
+       on conflict do nothing`,
+      [subject.type, subject.id, profile[0].id],
+    );
+    await this.audit(actor, "assignment.add", `${subject.type}:${subject.id}`, {
+      profile: profileName,
+    });
+    this.onChange();
+  }
+
+  async unassign(
+    subject: { type: "user" | "group"; id: string },
+    profileName: string,
+    actor: string,
+  ): Promise<void> {
+    await this.db.query(
+      `delete from assignments where subject_type = $1 and subject_id = $2
+         and profile_id = (select id from profiles where name = $3)`,
+      [subject.type, subject.id, profileName],
+    );
+    await this.audit(actor, "assignment.remove", `${subject.type}:${subject.id}`, {
+      profile: profileName,
+    });
+    this.onChange();
+  }
+
+  /** Returns the plaintext token ONCE; only its hash is stored. */
+  async createToken(
+    userId: string,
+    label: string,
+    days: number = DEFAULT_TOKEN_DAYS,
+    actor: string,
+  ): Promise<{ id: string; token: string; expiresAt: string }> {
+    if (!Number.isInteger(days) || days < 1 || days > MAX_TOKEN_DAYS) {
+      throw new AdminError(`Token lifetime must be 1-${MAX_TOKEN_DAYS} days.`);
+    }
+    if (label.trim().length === 0 || label.length > 80)
+      throw new AdminError("Token label is required (max 80).");
+    const user = await this.db.query<{ status: string }>(
+      "select status from users where id::text = $1",
+      [userId],
+    );
+    if (user[0]?.status !== "active") throw new AdminError("User not found or disabled.");
+
+    const token = generateToken();
+    const rows = await this.db.query<{ id: string; expires_at: string }>(
+      `insert into tokens (user_id, label, prefix, token_hash, expires_at, created_by)
+       values ($1::uuid, $2, $3, $4, now() + ($5 || ' days')::interval, $6)
+       returning id, expires_at`,
+      [userId, label.trim(), tokenPrefix(token), hashToken(token), String(days), actor],
+    );
+    const row = rows[0] as { id: string; expires_at: string };
+    await this.audit(actor, "token.create", row.id, { userId, label: label.trim(), days });
+    return { id: row.id, token, expiresAt: new Date(row.expires_at).toISOString() };
+  }
+
+  async revokeToken(tokenId: string, actor: string): Promise<boolean> {
+    const rows = await this.db.query(
+      "update tokens set revoked_at = now() where id::text = $1 and revoked_at is null returning id",
+      [tokenId],
+    );
+    await this.audit(actor, "token.revoke", tokenId);
+    this.onChange();
+    return rows.length > 0;
+  }
+
+  async revokeAllTokens(userId: string, actor: string): Promise<number> {
+    const rows = await this.db.query(
+      "update tokens set revoked_at = now() where user_id::text = $1 and revoked_at is null returning id",
+      [userId],
+    );
+    await this.audit(actor, "token.revoke_all", userId, { count: rows.length });
+    this.onChange();
+    return rows.length;
+  }
+
+  listTokens(userId: string): Promise<Record<string, unknown>[]> {
+    return this.db.query(
+      `select id, label, prefix, expires_at, revoked_at, last_used_at, created_at
+         from tokens where user_id::text = $1 order by created_at desc`,
+      [userId],
+    );
+  }
+}

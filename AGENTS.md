@@ -18,8 +18,13 @@ Servidor MCP somente leitura sobre os services `Get` do add-on Ayko Connect
 4. Nunca repassar o token do usuário ao Sankhya, nem retornar/logar `x-api-key`,
    `mgeSession`/`jsessionid`, senhas ou PII sem mascaramento.
 5. Segredos só via cofre; nunca em código, `.env` versionado, testes ou docs.
-6. Mudanças em `src/auth/**`, `src/sankhya/services.ts`, `src/data/sanitize.ts` e
-   `config/tool-policy*.yaml` exigem testes de segurança atualizados.
+6. Mudanças em `src/auth/**`, `src/policy/**`, `src/admin/**`, `src/db/migrate.ts`,
+   `src/sankhya/services.ts`, `src/data/sanitize.ts` e `config/tool-policy*.yaml` exigem testes
+   de segurança atualizados.
+7. Tokens são emitidos pelo MCP (ADR-0006): só o SHA-256 é gravado; o texto do token aparece uma
+   única vez e nunca vai para log, auditoria, teste ou doc. Perfis (ADR-0007) só escolhem entre
+   colunas que a tool declara; a UI nunca amplia o que o código permite. `createMcpServer`
+   exige `grants` explícitos; `fullGrants()` é só para dev/teste. Migrações são append-only.
 
 ## Fonte dos contratos
 

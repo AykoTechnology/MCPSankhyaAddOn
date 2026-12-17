@@ -1,23 +1,45 @@
 import type { Logger } from "pino";
+import { seedDev } from "./admin/dev-seed.js";
+import { AdminService } from "./admin/service.js";
+import { AuthService } from "./auth/auth-service.js";
 import { type AppConfig, loadConfig } from "./config/env.js";
+import { type Db, openEmbedded, openPostgres } from "./db/db.js";
+import { migrate } from "./db/migrate.js";
 import { SankhyaClient } from "./sankhya/client.js";
 import { createDispatcher } from "./sankhya/http.js";
 import { SankhyaAuthenticator } from "./sankhya/login.js";
 import { SessionManager } from "./sankhya/session-manager.js";
 import { Auditor } from "./telemetry/audit.js";
 import { createLogger } from "./telemetry/logger.js";
+import { toolCatalog } from "./tools/catalog.js";
 import type { ToolDeps } from "./tools/framework.js";
 
 export interface App {
   config: AppConfig;
   logger: Logger;
-  deps: ToolDeps;
+  /** Shared dependencies; the per-request `actor` is added by the transport. */
+  deps: Omit<ToolDeps, "actor">;
+  db: Db;
+  auth: AuthService;
+  admin: AdminService;
   sessions: SessionManager;
   shutdown(): Promise<void>;
 }
 
-export function createApp(config: AppConfig = loadConfig()): App {
+export async function createApp(config: AppConfig = loadConfig()): Promise<App> {
   const logger = createLogger(config.logLevel);
+
+  const db = config.databaseUrl ? await openPostgres(config.databaseUrl) : await openEmbedded();
+  await migrate(db);
+  if (config.env === "dev" && config.devToken) {
+    await seedDev(db, config.devToken);
+    logger.warn("dev bootstrap token enabled (MCP_ENV=dev only)");
+  }
+
+  const catalog = toolCatalog();
+  const auth = new AuthService(db, catalog);
+  const admin = new AdminService(db, catalog, () => auth.invalidate());
+
   const dispatcher = createDispatcher(config);
   const sessions = new SessionManager(
     new SankhyaAuthenticator(config, dispatcher),
@@ -28,11 +50,15 @@ export function createApp(config: AppConfig = loadConfig()): App {
   return {
     config,
     logger,
-    deps: { client, auditor, actor: () => "local-dev" },
+    deps: { client, auditor },
+    db,
+    auth,
+    admin,
     sessions,
     async shutdown() {
       await sessions.close();
       await dispatcher.close();
+      await db.close();
     },
   };
 }

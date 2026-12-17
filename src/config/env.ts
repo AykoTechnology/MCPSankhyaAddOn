@@ -8,9 +8,12 @@ const bool = z
 const schema = z.object({
   MCP_ENV: z.enum(["dev", "uat", "prd"]).default("dev"),
   MCP_HOST: z.string().default("127.0.0.1"),
-  // Phase 0 has no user auth. Binding beyond loopback is only for containers whose port is
-  // published on the HOST loopback (docker run -p 127.0.0.1:8080:8080). Never expose it otherwise.
-  MCP_ALLOW_UNAUTHENTICATED_BIND: bool,
+  // Hosts the gateway/clients may use in the Host header (DNS-rebinding defence). Loopback always ok.
+  MCP_ALLOWED_HOSTS: z.string().default(""),
+  // PostgreSQL holding users, profiles and tokens. Without it only MCP_ENV=dev runs (embedded DB).
+  DATABASE_URL: z.string().min(1).optional(),
+  // Dev only: seeds a user with every tool and this token, so local clients/tests can authenticate.
+  MCP_DEV_TOKEN: z.string().optional(),
   MCP_PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
 
@@ -38,7 +41,9 @@ const schema = z.object({
 export interface AppConfig {
   env: "dev" | "uat" | "prd";
   host: string;
-  allowUnauthenticatedBind: boolean;
+  allowedHosts: string[];
+  databaseUrl: string | undefined;
+  devToken: string | undefined;
   port: number;
   logLevel: "fatal" | "error" | "warn" | "info" | "debug" | "trace";
   sankhya: {
@@ -72,10 +77,22 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     }
   }
 
+  if (e.MCP_ENV !== "dev") {
+    if (!e.DATABASE_URL) throw new Error("DATABASE_URL is required outside MCP_ENV=dev.");
+    if (e.MCP_DEV_TOKEN) throw new Error("MCP_DEV_TOKEN is only accepted with MCP_ENV=dev.");
+  }
+  if (e.MCP_DEV_TOKEN !== undefined && !/^mcp_[A-Za-z0-9_-]{43,}$/.test(e.MCP_DEV_TOKEN)) {
+    throw new Error("MCP_DEV_TOKEN must look like a token: mcp_ + 43 or more URL-safe characters.");
+  }
+
   return {
     env: e.MCP_ENV,
     host: e.MCP_HOST,
-    allowUnauthenticatedBind: e.MCP_ALLOW_UNAUTHENTICATED_BIND,
+    allowedHosts: e.MCP_ALLOWED_HOSTS.split(",")
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
+    databaseUrl: e.DATABASE_URL,
+    devToken: e.MCP_DEV_TOKEN,
     port: e.MCP_PORT,
     logLevel: e.LOG_LEVEL,
     sankhya: {

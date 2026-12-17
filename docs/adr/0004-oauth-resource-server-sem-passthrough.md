@@ -1,6 +1,6 @@
 # ADR-0004 — OAuth 2.1 Resource Server, sem repasse de token
 
-**Status:** Proposta · **Data:** 2026-12-17
+**Status:** Parcialmente substituída pelo [ADR-0006](0006-tokens-pessoais-emitidos-pelo-mcp.md) (a regra de não repassar token ao Sankhya permanece) · **Data:** 2026-12-17
 
 ## Contexto
 A especificação MCP define o servidor HTTP como *OAuth Resource Server*, com

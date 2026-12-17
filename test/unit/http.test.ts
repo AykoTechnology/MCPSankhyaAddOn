@@ -1,32 +1,19 @@
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import type { App } from "../../src/app.js";
+import { afterEach, describe, expect, it } from "vitest";
 import { createHttpServer } from "../../src/http.js";
-import type { SankhyaClient } from "../../src/sankhya/client.js";
-import { Auditor } from "../../src/telemetry/audit.js";
-import { createLogger } from "../../src/telemetry/logger.js";
-import { testConfig } from "../helpers.js";
+import { makeAuthApp } from "../helpers.js";
 
 let server: Server | undefined;
+let token = "";
 
 async function start(sessionOk = true) {
-  const logger = createLogger("silent");
-  const app = {
-    config: testConfig(),
-    logger,
-    sessions: { get: () => (sessionOk ? Promise.resolve("s") : Promise.reject(new Error("down"))) },
-    deps: {
-      client: {
-        get: vi.fn(() =>
-          Promise.resolve([{ CODPROD: 5, DESCRPROD: "Thing", REFERENCIA: "T", ATIVO: "S" }]),
-        ),
-      } as unknown as SankhyaClient,
-      auditor: new Auditor(logger, "0123456789abcdef0123456789abcdef"),
-      actor: () => "t",
-    },
-  } as unknown as App;
-  server = createHttpServer(app);
+  const t = await makeAuthApp({ sessionOk });
+  const user = await t.userWithToken("alice", [
+    { tool: "sankhya_product_get", fields: ["codProd", "description", "reference", "active"] },
+  ]);
+  token = user.token;
+  server = createHttpServer(t.app);
   await new Promise<void>((r) => server?.listen(0, "127.0.0.1", r));
   return `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
 }
@@ -36,6 +23,7 @@ const MCP_HEADERS = {
   "content-type": "application/json",
   accept: "application/json, text/event-stream",
 };
+const authed = (): Record<string, string> => ({ ...MCP_HEADERS, authorization: `Bearer ${token}` });
 
 describe("http transport", () => {
   it("serves health and readiness", async () => {
@@ -68,13 +56,13 @@ describe("http transport", () => {
 
   it("only accepts POST on /mcp and caps the body", async () => {
     const base = await start();
-    expect((await fetch(`${base}/mcp`)).status).toBe(405);
+    expect((await fetch(`${base}/mcp`, { headers: authed() })).status).toBe(405);
     const big = JSON.stringify({ pad: "x".repeat(70_000) });
     expect(
-      (await fetch(`${base}/mcp`, { method: "POST", headers: MCP_HEADERS, body: big })).status,
+      (await fetch(`${base}/mcp`, { method: "POST", headers: authed(), body: big })).status,
     ).toBe(413);
     expect(
-      (await fetch(`${base}/mcp`, { method: "POST", headers: MCP_HEADERS, body: "{nope" })).status,
+      (await fetch(`${base}/mcp`, { method: "POST", headers: authed(), body: "{nope" })).status,
     ).toBe(400);
   });
 
@@ -82,7 +70,7 @@ describe("http transport", () => {
     const base = await start();
     const list = await fetch(`${base}/mcp`, {
       method: "POST",
-      headers: MCP_HEADERS,
+      headers: authed(),
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     });
     expect(list.headers.get("mcp-session-id")).toBeNull();
@@ -91,7 +79,7 @@ describe("http transport", () => {
 
     const call = await fetch(`${base}/mcp`, {
       method: "POST",
-      headers: MCP_HEADERS,
+      headers: authed(),
       body: JSON.stringify({
         jsonrpc: "2.0",
         id: 2,

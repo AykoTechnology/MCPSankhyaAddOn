@@ -88,6 +88,7 @@ const redact = (text) => {
   let out = String(text);
   for (const s of secrets) out = out.split(s).join("[REDACTED]");
   return out
+    .replace(/mcp_[A-Za-z0-9_-]{20,}/g, "[REDACTED]")
     .replace(/(mgeSession=)[^&"\s]+/gi, "$1[REDACTED]")
     .replace(/("jsessionid"\s*:\s*\{\s*"\$"\s*:\s*")[^"]+/gi, "$1[REDACTED]");
 };
@@ -109,12 +110,15 @@ const baseUrl = new URL(env.SANKHYA_BASE_URL);
 const isLocalHost = ["localhost", "127.0.0.1", "::1"].includes(baseUrl.hostname);
 const serverBase = new URL(env.SANKHYA_BASE_URL);
 if (mode === "docker" && isLocalHost) serverBase.hostname = "host.docker.internal";
+const devToken = `mcp_${randomBytes(32).toString("base64url")}`;
+secrets.push(devToken);
 const runtimeEnv = {
   // Lab exception: both internal Sankhya instances are plain http on the private network.
   // PRD must use https (the server enforces it). See docs/testing/e2e-scenario.md.
   MCP_ENV: "dev",
   MCP_HOST: mode === "docker" ? "0.0.0.0" : "127.0.0.1",
-  MCP_ALLOW_UNAUTHENTICATED_BIND: mode === "docker" ? "true" : "false",
+  // Phase 1: /mcp needs a bearer token. This one is random per run, dev-only, and never stored.
+  MCP_DEV_TOKEN: devToken,
   MCP_PORT: mode === "docker" ? "8080" : String(hostPort),
   LOG_LEVEL: "info",
   SANKHYA_BASE_URL: serverBase.origin,
@@ -213,6 +217,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MCP_HEADERS = {
   "content-type": "application/json",
   accept: "application/json, text/event-stream",
+  authorization: `Bearer ${devToken}`,
 };
 let rpcId = 0;
 
@@ -746,6 +751,31 @@ async function scenario() {
     "405",
     get.status === 405,
     `http ${get.status}`,
+  );
+  const noAuthBody = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+  const noToken = await rawRequest("/mcp", {
+    method: "POST",
+    headers: { ...MCP_HEADERS, authorization: "" },
+    body: noAuthBody,
+  });
+  record(
+    "A01",
+    "/mcp without a token is refused",
+    "401",
+    noToken.status === 401,
+    `http ${noToken.status}`,
+  );
+  const badToken = await rawRequest("/mcp", {
+    method: "POST",
+    headers: { ...MCP_HEADERS, authorization: `Bearer mcp_${"A".repeat(43)}` },
+    body: noAuthBody,
+  });
+  record(
+    "A02",
+    "/mcp with an unknown token is refused",
+    "401",
+    badToken.status === 401,
+    `http ${badToken.status}`,
   );
   const big = await rawRequest("/mcp", {
     method: "POST",

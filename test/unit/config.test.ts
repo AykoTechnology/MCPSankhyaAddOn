@@ -30,3 +30,19 @@ describe("config", () => {
     }
   });
 });
+
+describe("phase 1 configuration", () => {
+  const TOKEN = `mcp_${"a".repeat(43)}`;
+
+  it("accepts the dev token only with MCP_ENV=dev", () => {
+    expect(testConfig({ MCP_DEV_TOKEN: TOKEN }).devToken).toBe(TOKEN);
+    expect(() =>
+      testConfig({ MCP_ENV: "uat", DATABASE_URL: "postgres://x/y", MCP_DEV_TOKEN: TOKEN }),
+    ).toThrow(/only accepted with MCP_ENV=dev/);
+  });
+
+  it("requires DATABASE_URL outside dev and a well-formed dev token", () => {
+    expect(() => testConfig({ MCP_ENV: "prd" })).toThrow(/DATABASE_URL/);
+    expect(() => testConfig({ MCP_DEV_TOKEN: "weak" })).toThrow(/must look like a token/);
+  });
+});
