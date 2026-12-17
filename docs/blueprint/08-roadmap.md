@@ -14,7 +14,7 @@ de segurança. Cada fase termina com critérios de aceite verificáveis.
 - Pedido ao time do add-on: usuário técnico de leitura em Dev e chave dedicada
   (ver [09](09-requisitos-para-o-addon.md)).
 
-**Aceite**: `sankhya_product_get` funcionando via MCP Inspector em Dev, sem auth
+**Aceite** (cumprido em 2026-12-17, validado no Quality; Dev pendente): `sankhya_product_get` funcionando via MCP Inspector, sem auth
 de usuário (somente local, `127.0.0.1`).
 
 ## Fase 1 — MVP seguro, Onda 1 (2–3 semanas)

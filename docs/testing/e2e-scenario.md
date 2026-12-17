@@ -100,7 +100,7 @@ senha/chave/token do arquivo `.env` e **aborta sem gerar o pacote** se encontrar
 
 ## Critério de aceite da Fase 0
 
-- Todos os casos PASS em **Dev e Quality**.
+- Todos os casos PASS em **Quality** (ambiente de aceite). Dev: repetir quando o ambiente voltar.
 - Colunas reais do produto confirmadas (T02 passando) e *fixture* anonimizada salva em
   `test/fixtures/` (feito depois, a partir de `raw/B01-*.json`).
 - Evidências revisadas por uma pessoa antes de saírem da máquina.

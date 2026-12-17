@@ -100,3 +100,21 @@ fielmente o que recebe e não consegue recuperar o caractere. Recomendação: re
 `Content-Type: application/json; charset=utf-8` (novo requisito C8 em `09-requisitos-para-o-addon.md`).
 
 Pendente para fechar a Fase 0: execução em Dev, MCP Inspector e CODEOWNERS.
+
+## Fechamento da Fase 0 — aceite somente com Quality (2026-12-17)
+
+Decisão: o Dev está fora do ar; o **Quality é o ambiente de aceite** da Fase 0. A execução em Dev
+fica como pendência não bloqueante (`node scripts/e2e/run.mjs --target dev` quando voltar).
+
+| Critério | Estado |
+|---|---|
+| Tool `sankhya_product_get` funcionando contra Sankhya real | **Atendido (Quality)**: 26/26, 12 produtos reais idênticos ao add-on |
+| MCP Inspector oficial | **Atendido no protocolo**: `inspector --cli … --transport http` listou a tool (com `inputSchema`/`outputSchema`) e executou `tools/call` com resultado estruturado. Executado contra ERP simulado; contra o Quality real vale a repetição manual na rede Ayko |
+| Allowlist `*.Get`, filtro obrigatório, sem escrita, logs sem segredo | **Atendido** (testes + evidência Quality) |
+| Dev | **Pendente** (ambiente indisponível) |
+| CODEOWNERS com handle real | **Pendente** (precisa do nome do time/usuário no GitHub) |
+| Tracing OpenTelemetry | **Adiado** para a Fase 1 (junto com métricas) |
+
+Próximo: Fase 1 (OAuth 2.1 Resource Server, escopos, framework de projeção/mascaramento/cache e as
+8 tools da Onda 1). Pré-requisitos externos: app registration no IdP e usuário técnico somente
+leitura no Sankhya.
