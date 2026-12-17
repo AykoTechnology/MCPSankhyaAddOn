@@ -332,16 +332,32 @@ async function baseline() {
   ).catch(() => {});
   if (!Array.isArray(body)) throw new Error(`baseline Get failed (http ${list.status})`);
   // CODPROD 0 is the ERP's "no product" placeholder; the tool rightly rejects it (codProd > 0).
-  const real = (r) =>
-    Number(r.CODPROD) > 0 &&
-    String(r.REFERENCIA ?? "").trim() !== "" &&
-    String(r.DESCRPROD ?? "").trim() !== "" &&
-    !/^<sem /i.test(String(r.DESCRPROD));
-  const first = body.find(real) ?? null;
+  const hasText = (v) => String(v ?? "").trim() !== "";
+  const placeholder = (r) => /^<sem /i.test(String(r.DESCRPROD ?? ""));
+  const positive = body.filter((r) => Number(r.CODPROD) > 0);
+  const tiers = [
+    positive.find((r) => hasText(r.REFERENCIA) && hasText(r.DESCRPROD) && !placeholder(r)),
+    positive.find((r) => hasText(r.DESCRPROD) && !placeholder(r)),
+    positive[0],
+  ];
+  const first = tiers.find(Boolean) ?? null;
   // Never keep credential-like columns in evidence, even if the add-on sent them.
   const sample =
     first && Object.fromEntries(Object.entries(first).filter(([k]) => !BLOCKED.test(k)));
-  return { count: body.length, sample };
+  // Aggregate diagnostics only (no business data): explains why a sample was or was not found.
+  const codes = body.map((r) => Number(r.CODPROD)).filter((n) => Number.isFinite(n));
+  const stats = {
+    rows: body.length,
+    distinctCodProd: new Set(codes).size,
+    minCodProd: codes.length ? Math.min(...codes) : null,
+    maxCodProd: codes.length ? Math.max(...codes) : null,
+    withPositiveCodProd: positive.length,
+    withReference: body.filter((r) => hasText(r.REFERENCIA)).length,
+    withDescription: body.filter((r) => hasText(r.DESCRPROD) && !placeholder(r)).length,
+    withAtivoS: body.filter((r) => r.ATIVO === "S").length,
+    columnCount: body[0] ? Object.keys(body[0]).length : 0,
+  };
+  return { count: body.length, sample, stats };
 }
 
 // ---------- scenario ----------
@@ -415,19 +431,24 @@ async function scenario() {
       save("raw/B01-baseline-direct-addon.json", {
         note: "Direct add-on call WITHOUT filter, test tooling only. Only count + first record are kept.",
         productCount: b.count,
+        stats: b.stats,
         sample: b.sample,
       });
+      const fromBaseline = data.codProd === undefined;
+      const ref = String(b.sample?.REFERENCIA ?? "").trim();
       data = {
         codProd: data.codProd ?? b.sample?.CODPROD,
-        reference: data.reference ?? b.sample?.REFERENCIA,
-        raw: b.sample,
+        reference: data.reference ?? (ref !== "" ? ref : undefined),
+        // Compare with the raw record only when the product under test came from the baseline.
+        raw: fromBaseline ? b.sample : undefined,
+        stats: b.stats,
       };
       record(
         "B01",
         "baseline: add-on reachable directly from this machine",
         "login ok and product Get returns a list",
         true,
-        `${b.count} product(s); sample CODPROD=${b.sample?.CODPROD}`,
+        `${b.count} product(s); stats=${JSON.stringify(b.stats)}; sample CODPROD=${b.sample?.CODPROD ?? "none"}`,
       );
     } catch (e) {
       record(
@@ -439,12 +460,12 @@ async function scenario() {
       );
     }
   }
-  const haveData = Number.isInteger(Number(data.codProd)) && data.reference;
+  const haveData = Number.isInteger(Number(data.codProd)) && Number(data.codProd) > 0;
   if (!haveData)
     record(
       "D00",
-      "test data available (codProd + reference)",
-      "provide --codprod/--reference or allow baseline",
+      "test data available (a product with codProd > 0)",
+      "provide --codprod N (and optionally --reference R) or allow the baseline",
       false,
       JSON.stringify({ codProd: data.codProd, reference: data.reference }),
     );
@@ -481,16 +502,26 @@ async function scenario() {
           : `mcp=${JSON.stringify(item)} raw=${JSON.stringify({ d: data.raw.DESCRPROD, r: data.raw.REFERENCIA })}`,
       );
     }
-    const byRef = await callTool("sankhya_product_get", { reference: String(data.reference) });
-    save("raw/T03-by-reference.json", byRef);
-    allBodies.push(byRef.json);
-    record(
-      "T03",
-      "lookup by reference returns the product",
-      "isError=false, total>=1",
-      !byRef.json?.result?.isError && sc(byRef)?.total >= 1,
-      `total=${sc(byRef)?.total} ${byRef.ms}ms`,
-    );
+    if (data.reference) {
+      const byRef = await callTool("sankhya_product_get", { reference: String(data.reference) });
+      save("raw/T03-by-reference.json", byRef);
+      allBodies.push(byRef.json);
+      record(
+        "T03",
+        "lookup by reference returns the product",
+        "isError=false, total>=1",
+        !byRef.json?.result?.isError && sc(byRef)?.total >= 1,
+        `total=${sc(byRef)?.total} ${byRef.ms}ms`,
+      );
+    } else {
+      record(
+        "T03",
+        "lookup by reference returns the product (SKIPPED)",
+        "needs a product with a non-empty REFERENCIA",
+        true,
+        "SKIPPED: the chosen product has no reference; pass --reference R to exercise this case",
+      );
+    }
   }
   const nf = await callTool("sankhya_product_get", {
     reference: `ZZ-NOT-EXISTS-${randomBytes(3).toString("hex")}`,
