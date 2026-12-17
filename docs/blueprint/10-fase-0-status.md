@@ -65,3 +65,19 @@ Achados corrigidos:
    ao handler, `gitSha` com fallback fora de checkout, instalação automática de dependências.
 
 Pendente: nova execução em Quality e execução em Dev.
+
+## Segunda execução real — Quality (2026-12-17 21:58): 25/25
+
+Modo descoberta (sem `--codprod`), runner anterior ao T11.
+
+- **25/25 passaram**: login, tool, projeção idêntica ao registro do add-on (T02), argumentos
+  injetados ignorados (T07), p50 81 ms / p95 103 ms em 8 chamadas, 12 concorrentes ok (max 202 ms),
+  25 auditorias para 25 chamadas, logs sem segredo.
+- O add-on devolve **126 colunas** por produto; o MCP entrega 4.
+- **Teto confirmado no `Get` sem filtro:** 500 linhas, `CODPROD` de 0 a 499 distintos, enquanto
+  existem produtos acima disso (ex.: 4450–4455, 4637). A listagem é cortada em 500 por ordem de
+  código — reforça o requisito B1 (paginação) e prova que não se deve confiar em listagem sem filtro.
+- Apenas 1 em 500 produtos tem `REFERENCIA`: o filtro por `reference` tem utilidade limitada
+  nesse ambiente (T03 ficou *skipped*). Considerar `codProd` como chave principal.
+
+Pendente: Quality com `--codprod` (T11, 12 produtos reais) e Dev.
