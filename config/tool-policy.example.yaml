@@ -1,0 +1,59 @@
+# Exemplo de política declarativa de tools (NÃO contém segredos).
+# Fonte de verdade revisada por CODEOWNERS. O serviceName de cada tool é resolvido em
+# src/sankhya/services.ts (tabela fixa em código) — este arquivo NÃO pode adicionar serviços.
+
+versao: 1
+limites_padrao:
+  max_registros: 20
+  max_bytes_resposta: 25600
+  max_chars_texto_livre: 500
+
+perfis:
+  comercial: [sankhya.cadastro.read, sankhya.parceiro.read, sankhya.comercial.read]
+  financeiro: [sankhya.cadastro.read, sankhya.parceiro.read, sankhya.financeiro.read, sankhya.comercial.read]
+  pessoas: [sankhya.pessoas.read]
+  integracao-admin: [sankhya.integracao.read]
+
+tools:
+  sankhya_parceiro_buscar:
+    habilitada: true
+    escopo: sankhya.parceiro.read
+    classificacao: confidencial
+    cache_ttl_s: 120
+    max_registros: 5
+    expand_permitido:
+      incluirContatos: { max_filhos: 10 }
+    campos:
+      padrao: [CODPARC, NOMEPARC, RAZAOSOCIAL, CGC_CPF, TIPPESSOA, ATIVO, CLIENTE, FORNECEDOR, CODCID, EMAIL, TELEFONE]
+      contatos: [CODCONTATO, NOMECONTATO, EMAIL, TELEFONE, CARGO, ATIVO]
+    mascarar:
+      CGC_CPF: cpf_se_pessoa_fisica
+      EMAIL: email
+      TELEFONE: telefone
+
+  sankhya_contrato_consultar:
+    habilitada: true
+    escopo: sankhya.comercial.read
+    classificacao: confidencial
+    cache_ttl_s: 60
+    max_registros: 1
+    filhos:
+      items: { max: 50 }
+      occurrences: { max: 20, ordem: desc }
+      prices: { max: 50, escopo_extra: sankhya.financeiro.read }
+
+  sankhya_funcionario_buscar:
+    habilitada: false            # Onda 3: só após RIPD aprovado
+    escopo: sankhya.pessoas.read
+    classificacao: pessoal
+    cache_ttl_s: 0
+    max_registros: 5
+    limite_por_hora_usuario: 20
+    campos:
+      padrao: [CODEMP, CODFUNC, NOMEFUNC, EMAIL, SITUACAO]
+    mascarar:
+      CPF: cpf
+      EMAIL: email
+
+# Lista de bloqueio fixa vive em código (src/data/sanitize.ts) e não é configurável:
+# SENHA, PASSWORD, TOKEN, HASH, BIOMETRIA, SALARIO, SECRET, INTERNO
