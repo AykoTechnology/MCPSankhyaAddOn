@@ -27,6 +27,6 @@ O contrato do add-on está em `SankhyaAddOn/docs/connect/openapi.yaml` e nos
 `*LookupRequestDTO`. Ao mudar uma tool, atualize `docs/blueprint/04-catalogo-de-tools.md`,
 os testes de contrato e o conjunto de evals.
 
-## Idioma
+## Language standard
 
-Documentação e descrições de tools em português do Brasil.
+English is the development standard: code, identifiers, tool names (`sankhya_<domain>_get`), tool descriptions, input/output field names, error codes, scopes, config keys, logs, tests and commit messages. ERP domain codes keep their Sankhya names (`codParc`, `nunota`). The blueprint prose in `docs/` stays pt-BR until translated.

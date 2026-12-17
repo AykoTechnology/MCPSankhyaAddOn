@@ -21,7 +21,7 @@ Cobertura mínima: 90% em `auth/`, `data/`, `sankhya/`; 80% no geral.
 2. **Nenhuma entrada controla o serviço**: *fuzzing* de entradas não altera
    `serviceName`, contexto (`/aykoconnect`) nem adiciona `expand` fora da allowlist.
 3. **Filtro obrigatório**: toda tool chamada sem identificador retorna
-   `ENTRADA_INVALIDA` sem I/O.
+   `INVALID_INPUT` sem I/O.
 4. **Campos restritos**: *fixtures* com `SENHA`, `TOKEN`, `SALARIO`, `BIOMETRIA` em
    todos os níveis (inclusive dentro de `expand`) nunca aparecem na saída.
 5. **Escopo**: matriz tool × escopo — cada tool falha sem o escopo e passa com ele.

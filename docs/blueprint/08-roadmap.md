@@ -14,7 +14,7 @@ de segurança. Cada fase termina com critérios de aceite verificáveis.
 - Pedido ao time do add-on: usuário técnico de leitura em Dev e chave dedicada
   (ver [09](09-requisitos-para-o-addon.md)).
 
-**Aceite**: `sankhya_produto_buscar` funcionando via MCP Inspector em Dev, sem auth
+**Aceite**: `sankhya_product_get` funcionando via MCP Inspector em Dev, sem auth
 de usuário (somente local, `127.0.0.1`).
 
 ## Fase 1 — MVP seguro, Onda 1 (2–3 semanas)
@@ -24,7 +24,7 @@ de usuário (somente local, `127.0.0.1`).
 - *Framework* `defineTool` com projeção, mascaramento, sanitização, cache, limites.
 - Tools da Onda 1 (parceiro, contato, produto, serviço, grupo empresarial, contrato,
   oportunidade, vendedor).
-- Resource `sankhya://glossario` e prompt `visao_360_cliente`.
+- Resource `sankhya://glossary` e prompt `customer_360`.
 - Auditoria, métricas, alertas básicos; runbooks 1–4.
 - Evals iniciais (≥ 40 perguntas).
 
@@ -34,8 +34,8 @@ segurança verde; p95 ≤ 2,5 s em teste de carga; acerto de tool ≥ 90%.
 ## Fase 2 — Produção + Onda 2 (2 semanas)
 
 - Deploy PRD com Key Vault, rede privada, WAF, imagem assinada.
-- Tools `sankhya_nota_consultar`, `sankhya_evento_integracao_consultar`, compostas
-  (`sankhya_cliente_visao_geral`, `sankhya_contrato_resumo`).
+- Tools `sankhya_invoice_get`, `sankhya_integration_event_get`, compostas
+  (`sankhya_customer_overview`, `sankhya_contract_summary`).
 - Redis para rate limit/cache se houver > 1 réplica.
 - Pentest e checklist de go-live ([03](03-seguranca.md#checklist-de-go-live-de-segurança)).
 
@@ -44,7 +44,7 @@ segurança; acerto de tool ≥ 95%.
 
 ## Fase 3 — Pessoas e acessos, Onda 3 (2–3 semanas, condicionada)
 
-- **Pré-requisito**: RIPD/DPIA aprovado, perfis `pessoas`/`acesso` definidos com RH
+- **Pré-requisito**: RIPD/DPIA aprovado, perfis `people`/`access` definidos com RH
   e encarregado de dados.
 - Tools de funcionário, hierarquia, liderança, vínculo PJ, usuário, relacionamento.
 - Alertas específicos e limites por hora.

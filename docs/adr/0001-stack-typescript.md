@@ -9,7 +9,7 @@ vigente `2025-11-25`), e os SDKs oficiais de TypeScript e Python recebem as novi
 primeiro.
 
 ## Decisão
-TypeScript strict em Node.js 24 LTS com `@modelcontextprotocol/sdk` (1.32.x), Zod 4
+TypeScript strict em Node.js 22+ (LTS) com `@modelcontextprotocol/sdk` (1.32.x), Zod 4
 para schemas, `undici`, `jose`, `cockatiel`, `pino` e OpenTelemetry.
 
 ## Consequências
