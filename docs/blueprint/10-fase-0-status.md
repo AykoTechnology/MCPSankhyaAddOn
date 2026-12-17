@@ -81,3 +81,22 @@ Modo descoberta (sem `--codprod`), runner anterior ao T11.
   nesse ambiente (T03 ficou *skipped*). Considerar `codProd` como chave principal.
 
 Pendente: Quality com `--codprod` (T11, 12 produtos reais) e Dev.
+
+## Terceira execução real — Quality (2026-12-17 21:59): 26/26 com 12 produtos reais
+
+`--codprod` com os 12 produtos das planilhas "Item Nota/Pedido".
+
+- B01: os 12 códigos existem no Quality (1 linha cada; **135 a 198 colunas** por produto, varia
+  com o tipo de produto).
+- **T11: os 12 registros do MCP são idênticos ao retorno direto do add-on** (código, descrição,
+  referência, ativo). Latência por produto 58–133 ms; p95 de 8 chamadas 130 ms; 12 concorrentes
+  ok (máx 240 ms); 37 auditorias para 37 chamadas.
+- Fixture gravada em `test/fixtures/product-get.quality.json` com teste de projeção.
+
+**Achado para o add-on:** o travessão (–, U+2013) chega como `?` no retorno **do próprio add-on**
+(ex.: `Hosting ? vCPUs`, na planilha é `Hosting – vCPUs`). Acentos latinos funcionam, então a
+resposta está em ISO-8859-1/Windows-1252 e perde caracteres fora desse conjunto. O MCP reproduz
+fielmente o que recebe e não consegue recuperar o caractere. Recomendação: responder em UTF-8 com
+`Content-Type: application/json; charset=utf-8` (novo requisito C8 em `09-requisitos-para-o-addon.md`).
+
+Pendente para fechar a Fase 0: execução em Dev, MCP Inspector e CODEOWNERS.

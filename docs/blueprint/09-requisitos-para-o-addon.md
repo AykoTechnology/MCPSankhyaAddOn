@@ -40,3 +40,10 @@ indica prioridade e o que o MCP faz enquanto ele não existir.
 - A1, A2 e B1 são pré-requisitos recomendados para a Fase 2 (produção).
 - O `openapi.yaml` do add-on é o contrato: o MCP fixa a versão usada nos testes de
   contrato e só sobe a versão após verde em Dev.
+
+## Encoding (prioridade média) — achado em teste real
+
+| # | Requisito | Motivo | Contorno |
+|---|---|---|---|
+| C8 | Responder em **UTF-8** com `charset=utf-8` declarado | Caracteres fora de ISO-8859-1 (ex.: travessão `–`) chegam como `?` e não são recuperáveis | O MCP decodifica por charset declarado ou Windows-1252, mas não recupera o dado perdido |
+| C9 | Documentar e, se possível, tornar configurável o **teto de 500 linhas** do `Get` sem filtro | Listagem cortada por `CODPROD`; consumidores não percebem o corte | O MCP nunca lista sem filtro |

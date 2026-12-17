@@ -1,0 +1,44 @@
+{
+  "note": "Recorded from the Quality add-on on 2026-12-17 (only the 4 columns the tool projects). Product catalog data, no personal data. 4453 has an accent; 4637 a cedilla. The add-on already returns U+2013 as '?', see docs/blueprint/10-fase-0-status.md.",
+  "records": [
+    {
+      "raw": {
+        "CODPROD": 90,
+        "DESCRPROD": "Ironcloud Hosting - vRAM - GB",
+        "ATIVO": "S"
+      },
+      "expected": {
+        "codProd": 90,
+        "description": "Ironcloud Hosting - vRAM - GB",
+        "reference": null,
+        "active": true
+      }
+    },
+    {
+      "raw": {
+        "CODPROD": 4453,
+        "DESCRPROD": "Hosting ? Disco Rápido ? 1GB",
+        "ATIVO": "S"
+      },
+      "expected": {
+        "codProd": 4453,
+        "description": "Hosting ? Disco Rápido ? 1GB",
+        "reference": null,
+        "active": true
+      }
+    },
+    {
+      "raw": {
+        "CODPROD": 4637,
+        "DESCRPROD": "Subscrição Mensal - Windows Server Datacenter Edition-P/ VM",
+        "ATIVO": "S"
+      },
+      "expected": {
+        "codProd": 4637,
+        "description": "Subscrição Mensal - Windows Server Datacenter Edition-P/ VM",
+        "reference": null,
+        "active": true
+      }
+    }
+  ]
+}
