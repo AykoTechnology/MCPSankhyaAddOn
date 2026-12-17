@@ -42,3 +42,26 @@ envelope, remoção de `SENHA`, erro de filtro e auditoria sem PII.
 - Execução contra Dev/Quality reais: **pendente**, depende da rede local da Ayko.
 - Coleção Postman confirmou o envelope e as colunas `CODPROD/DESCRPROD/REFERENCIA`
   (sem `ATIVO` no exemplo publicado) e os erros 400/401/403/422.
+
+## Primeira execução real — Quality (2026-12-17)
+
+Evidência: `quality-2026-12-17T21-40-44-627Z.tar.gz` (19/25 antes das correções).
+
+Confirmado no Sankhya real:
+- Login técnico, `x-api-key`, envelope e `*.Get` funcionam; `readyz` = ready; latência ≈ 60 ms.
+- Colunas de produto `CODPROD`, `DESCRPROD`, `REFERENCIA` e `ATIVO` existem (`S`/`N`).
+- O `Get` de produto no Quality devolve **todas as colunas** do produto (≈100): a projeção do
+  MCP para 4 campos é necessária. Não há `AD_AYKO_CONFIG_FIELD` ativo para `GET_PRODUCT`.
+- `Get` sem filtro devolveu **exatamente 500 produtos**: possível teto não documentado do
+  add-on (relevante para o requisito B1 de paginação).
+- `CODPROD = 0` é o produto "sem produto" (`<sem descrição>`, referência `0`): a tool rejeita
+  `codProd` ≤ 0 de propósito; o runner agora escolhe um produto real.
+
+Achados corrigidos:
+1. **Encoding**: resposta em ISO-8859-1 era lida como UTF-8 (`descri��o`). `decodeBody`
+   (`src/sankhya/http.ts`) honra o charset declarado e cai para Windows-1252 quando o corpo não
+   é UTF-8 válido; coberto por testes.
+2. Runner: escolha de amostra (`CODPROD > 0`), contagem de auditoria só para chamadas que chegam
+   ao handler, `gitSha` com fallback fora de checkout, instalação automática de dependências.
+
+Pendente: nova execução em Quality e execução em Dev.

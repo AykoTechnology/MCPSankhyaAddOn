@@ -13,6 +13,27 @@ export function createDispatcher(config: AppConfig): Agent {
   });
 }
 
+/**
+ * Sankhya can answer in ISO-8859-1/Windows-1252 (seen on Quality: "descri\uFFFD\uFFFDo").
+ * Honour a declared charset; otherwise accept valid UTF-8 and fall back to Windows-1252.
+ */
+export function decodeBody(bytes: Uint8Array, contentType: string | string[] | undefined): string {
+  const header = Array.isArray(contentType) ? contentType.join(";") : (contentType ?? "");
+  const declared = /charset=("?)([^";\s]+)\1/i.exec(header)?.[2];
+  if (declared && !/^utf-?8$/i.test(declared)) {
+    try {
+      return new TextDecoder(declared).decode(bytes);
+    } catch {
+      // Unknown charset label: fall through to detection.
+    }
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder("windows-1252").decode(bytes);
+  }
+}
+
 export interface PostOptions {
   url: URL;
   headers: Record<string, string>;
@@ -34,7 +55,7 @@ export async function postJson(opts: PostOptions): Promise<Record<string, unknow
       signal: AbortSignal.timeout(opts.timeoutMs),
     });
     status = res.statusCode;
-    text = await res.body.text();
+    text = decodeBody(new Uint8Array(await res.body.arrayBuffer()), res.headers["content-type"]);
   } catch (cause) {
     throw new ToolError(
       "ERP_UNAVAILABLE",

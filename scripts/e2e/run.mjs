@@ -237,7 +237,13 @@ async function rpc(method, params) {
     ms: Math.round(performance.now() - started),
   };
 }
-const callTool = (name, args) => rpc("tools/call", { name, arguments: args });
+let handlerCalls = 0;
+const callTool = async (name, args) => {
+  const r = await rpc("tools/call", { name, arguments: args });
+  const t = r.json?.result?.content?.[0]?.text ?? "";
+  if (!r.json?.error && !/^MCP error/.test(t)) handlerCalls++;
+  return r;
+};
 
 function rawRequest(path, { method = "GET", headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
@@ -278,7 +284,21 @@ async function sankhyaCall(path, serviceName, session, headers, body) {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(30_000),
   });
-  return { status: res.status, json: await res.json().catch(() => ({})) };
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  const ct = res.headers.get("content-type") ?? "";
+  let text;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    text = new TextDecoder(/charset=([^;\s]+)/i.exec(ct)?.[1] ?? "windows-1252").decode(bytes);
+  }
+  let json = {};
+  try {
+    json = JSON.parse(text);
+  } catch {
+    /* keep {} */
+  }
+  return { status: res.status, json };
 }
 
 async function baseline() {
@@ -311,7 +331,13 @@ async function baseline() {
     { requestBody: {} },
   ).catch(() => {});
   if (!Array.isArray(body)) throw new Error(`baseline Get failed (http ${list.status})`);
-  const first = body.find((r) => r.CODPROD && r.REFERENCIA) ?? body[0] ?? null;
+  // CODPROD 0 is the ERP's "no product" placeholder; the tool rightly rejects it (codProd > 0).
+  const real = (r) =>
+    Number(r.CODPROD) > 0 &&
+    String(r.REFERENCIA ?? "").trim() !== "" &&
+    String(r.DESCRPROD ?? "").trim() !== "" &&
+    !/^<sem /i.test(String(r.DESCRPROD));
+  const first = body.find(real) ?? null;
   // Never keep credential-like columns in evidence, even if the add-on sent them.
   const sample =
     first && Object.fromEntries(Object.entries(first).filter(([k]) => !BLOCKED.test(k)));
@@ -627,9 +653,9 @@ function checkLogs(logs) {
   record(
     "L02",
     "every tool call produced an audit line",
-    "audit lines >= tool calls with a filter outcome",
-    audit.length >= 5,
-    `${audit.length} audit line(s)`,
+    "audit lines >= tool calls that reached the handler",
+    audit.length >= handlerCalls && handlerCalls > 0,
+    `${audit.length} audit line(s) for ${handlerCalls} handler call(s)`,
   );
   record(
     "L03",
@@ -681,7 +707,9 @@ try {
           ? "mcp-sankhya:e2e (local build)"
           : image
         : "local build (dist/)",
-    gitSha: spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim(),
+    gitSha:
+      spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim() ||
+      `n/a (not a git checkout; package ${JSON.parse(readFileSync("package.json", "utf8")).version})`,
     imageId:
       mode === "docker" && !useLocal
         ? spawnSync(
