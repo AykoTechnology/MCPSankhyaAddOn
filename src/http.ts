@@ -1,0 +1,127 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { type App, createApp } from "./app.js";
+import { createMcpServer } from "./server.js";
+
+const MAX_BODY_BYTES = 64 * 1024;
+const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
+
+function json(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+  res.end(JSON.stringify(body));
+}
+
+function rpcError(res: ServerResponse, status: number, message: string): void {
+  json(res, status, { jsonrpc: "2.0", error: { code: -32000, message }, id: null });
+}
+
+async function readBody(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buf = chunk as Buffer;
+    size += buf.length;
+    if (size > MAX_BODY_BYTES) throw new RangeError("body too large");
+    chunks.push(buf);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+/** DNS-rebinding defence: only loopback Host values, and no browser Origin at all. */
+export function isAllowedRequest(req: IncomingMessage): boolean {
+  if (req.headers.origin !== undefined) return false;
+  const host = req.headers.host;
+  if (!host) return false;
+  const name = host.startsWith("[") ? host.slice(1, host.indexOf("]")) : (host.split(":")[0] ?? "");
+  return LOOPBACK.has(name);
+}
+
+export function createHttpServer(app: App): Server {
+  let ready = { ok: false, at: 0 };
+
+  async function readiness(): Promise<boolean> {
+    if (Date.now() - ready.at < 10_000) return ready.ok;
+    try {
+      await app.sessions.get();
+      ready = { ok: true, at: Date.now() };
+    } catch {
+      ready = { ok: false, at: Date.now() };
+    }
+    return ready.ok;
+  }
+
+  return createServer((req, res) => {
+    void (async () => {
+      try {
+        if (!isAllowedRequest(req)) {
+          json(res, 403, { error: "forbidden" });
+          return;
+        }
+        const path = (req.url ?? "").split("?")[0];
+
+        if (path === "/healthz" && req.method === "GET") {
+          json(res, 200, { status: "ok" });
+
+          return;
+        }
+        if (path === "/readyz" && req.method === "GET") {
+          const ok = await readiness();
+          json(res, ok ? 200 : 503, { status: ok ? "ready" : "not_ready" });
+          return;
+        }
+
+        if (path === "/mcp") {
+          // Stateless: no Mcp-Session-Id, so there is nothing to hijack and no sticky routing.
+          if (req.method !== "POST") {
+            res.setHeader("allow", "POST");
+            rpcError(res, 405, "Method not allowed.");
+            return;
+          }
+          const body = await readBody(req);
+          const server = createMcpServer(app.deps);
+          const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
+          res.on("close", () => {
+            void transport.close();
+            void server.close();
+          });
+          await server.connect(transport);
+          await transport.handleRequest(req, res, body);
+          return;
+        }
+        json(res, 404, { error: "not_found" });
+      } catch (error) {
+        if (res.headersSent) return;
+        if (error instanceof RangeError) {
+          rpcError(res, 413, "Request body too large.");
+          return;
+        }
+        if (error instanceof SyntaxError) {
+          rpcError(res, 400, "Invalid JSON.");
+          return;
+        }
+        app.logger.error(
+          { err: error instanceof Error ? error.message : "unknown" },
+          "request failed",
+        );
+        rpcError(res, 500, "Internal server error.");
+      }
+    })();
+  });
+}
+
+if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("http.ts")) {
+  const app = createApp();
+  if (!LOOPBACK.has(app.config.host)) {
+    // Phase 0 has no user authentication (Phase 1: OAuth 2.1). Refuse to expose it on a network.
+    throw new Error(`Phase 0 only binds to loopback; refusing MCP_HOST=${app.config.host}`);
+  }
+  const server = createHttpServer(app);
+  server.listen(app.config.port, app.config.host, () => {
+    app.logger.info({ host: app.config.host, port: app.config.port }, "http transport ready");
+  });
+  const stop = (): void => {
+    server.close(() => void app.shutdown().finally(() => process.exit(0)));
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+}

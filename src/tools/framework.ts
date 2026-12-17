@@ -1,0 +1,159 @@
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import { stripBlocked } from "../data/sanitize.js";
+import { ToolError } from "../sankhya/errors.js";
+import type { SankhyaClient } from "../sankhya/client.js";
+import { type ServiceKey, resolveService } from "../sankhya/services.js";
+import type { Auditor } from "../telemetry/audit.js";
+
+export const MAX_RESPONSE_BYTES = 25_600;
+
+export interface ToolDeps {
+  client: SankhyaClient;
+  auditor: Auditor;
+  /** Phase 0: fixed local actor. Phase 1: `sub` of the validated token. */
+  actor: () => string;
+}
+
+/** "exactly one of these groups of keys must be provided" (a group is AND-ed). */
+export type FilterRule = { exactlyOneOf: string[][] };
+
+export interface ToolDefinition<Shape extends z.ZodRawShape, Item extends z.ZodRawShape> {
+  name: string;
+  title: string;
+  description: string;
+  service: ServiceKey;
+  input: Shape;
+  filters: FilterRule;
+  toRequest: (input: z.infer<z.ZodObject<Shape>>) => Record<string, unknown>;
+  item: Item;
+  project: (record: Record<string, unknown>) => z.infer<z.ZodObject<Item>>;
+  maxRecords: number;
+  summarize: (count: number) => string;
+}
+
+const isSet = (v: unknown): boolean => v !== undefined && v !== null && v !== "";
+
+/** Pure and I/O-free: rejects a call before it can reach the ERP (security test #3). */
+export function checkFilters(input: Record<string, unknown>, rule: FilterRule): void {
+  const present = rule.exactlyOneOf.filter((group) => group.every((k) => isSet(input[k])));
+  if (present.length === 0) {
+    const options = rule.exactlyOneOf.map((g) => g.join(" + ")).join(" or ");
+    throw new ToolError("INVALID_INPUT", `Provide a filter: ${options}.`);
+  }
+  const used = rule.exactlyOneOf.flat().filter((k) => isSet(input[k]));
+  const usedGroups = new Set(present.flat());
+  if (present.length > 1 || used.some((k) => !usedGroups.has(k))) {
+    throw new ToolError(
+      "INVALID_INPUT",
+      `Provide only one filter, not several: ${used.join(", ")}.`,
+    );
+  }
+}
+
+function errorResult(error: ToolError): CallToolResult {
+  return {
+    isError: true,
+    content: [{ type: "text", text: `${error.code}: ${error.message}` }],
+  };
+}
+
+export function registerTool<S extends z.ZodRawShape, I extends z.ZodRawShape>(
+  server: McpServer,
+  def: ToolDefinition<S, I>,
+  deps: ToolDeps,
+): void {
+  const outputShape = {
+    items: z.array(z.object(def.item)),
+    total: z.number().int(),
+    truncated: z.boolean(),
+    source: z.object({ service: z.string(), queriedAt: z.string() }),
+  };
+
+  // The SDK's registerTool overloads cannot infer generic Zod shapes; this narrow, local cast is
+  // the only place types are loosened. Input is still validated by the SDK against `def.input`.
+  const register = server.registerTool.bind(server) as unknown as (
+    name: string,
+    config: object,
+    handler: (args: Record<string, unknown>) => Promise<CallToolResult>,
+  ) => void;
+
+  register(
+    def.name,
+    {
+      title: def.title,
+      description: def.description,
+      inputSchema: def.input,
+      outputSchema: outputShape,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async (rawInput): Promise<CallToolResult> => {
+      const started = Date.now();
+      let records = 0;
+      let bytes = 0;
+      let truncated = false;
+      try {
+        checkFilters(rawInput, def.filters);
+        const request = def.toRequest(rawInput as z.infer<z.ZodObject<S>>);
+        const rows = await deps.client.get(def.service, request);
+
+        // Defence in depth: drop credentials/restricted keys before projecting anything.
+        const projected = (stripBlocked(rows) as Record<string, unknown>[]).map(def.project);
+        const total = projected.length;
+        let items = projected.slice(0, def.maxRecords);
+        truncated = items.length < total;
+        while (items.length > 1 && Buffer.byteLength(JSON.stringify(items)) > MAX_RESPONSE_BYTES) {
+          items = items.slice(0, -1);
+          truncated = true;
+        }
+
+        const structuredContent = {
+          items,
+          total,
+          truncated,
+          source: { service: resolveService(def.service), queriedAt: new Date().toISOString() },
+        };
+        records = items.length;
+        bytes = Buffer.byteLength(JSON.stringify(structuredContent));
+        deps.auditor.record({
+          tool: def.name,
+          actor: deps.actor(),
+          filters: rawInput,
+          records,
+          bytes,
+          truncated,
+          outcome: "ok",
+          latencyMs: Date.now() - started,
+        });
+        const note = truncated ? " Result truncated: refine the filter." : "";
+        return {
+          content: [{ type: "text", text: `${def.summarize(total)}${note}` }],
+          structuredContent,
+        };
+      } catch (error) {
+        const toolError =
+          error instanceof ToolError
+            ? error
+            : new ToolError("ERP_UNAVAILABLE", "Unexpected error while querying the ERP.");
+        deps.auditor.record({
+          tool: def.name,
+          actor: deps.actor(),
+          filters: rawInput,
+          records,
+          bytes,
+          truncated,
+          outcome: "error",
+          errorCode: toolError.code,
+          latencyMs: Date.now() - started,
+        });
+        return errorResult(toolError);
+      }
+    },
+  );
+}

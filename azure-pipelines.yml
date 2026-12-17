@@ -1,0 +1,30 @@
+# CI for the MCP Sankhya server. Phase 0: verify only (no deploy yet; deploy lands in Phase 2).
+trigger:
+  branches:
+    include: [dev, uat, main]
+pr:
+  branches:
+    include: ["*"]
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - task: NodeTool@0
+    inputs:
+      versionSpec: "22.x"
+  - script: npm ci --ignore-scripts
+    displayName: Install (locked, no lifecycle scripts)
+  - script: npm run typecheck
+    displayName: Typecheck
+  - script: npm run lint
+    displayName: Lint
+  - script: npm run format
+    displayName: Format check
+  - script: npx vitest run --coverage
+    displayName: Tests + coverage thresholds
+  - script: npm run build
+    displayName: Build
+  - script: npm audit --audit-level=high --omit=dev
+    displayName: Dependency audit (SCA)
+  # TODO(phase 1/2): CodeQL/Semgrep (SAST), secret scanning, SBOM (CycloneDX), image build + sign.
