@@ -48,6 +48,10 @@ const hostPort = Number(arg("port", 18080)); // 8080 is usually the local Sankhy
 const image = arg("image", "ghcr.io/aykotechnology/mcpsankhyaaddon:main");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const outDir = join(arg("out", "evidence"), `${target}-${stamp}`);
+if (Number(process.versions.node.split(".")[0]) < 22) {
+  console.error(`Node >= 22.12 is required (found ${process.version}).`);
+  process.exit(2);
+}
 const dockerOk = spawnSync("docker", ["info"], { stdio: "ignore" }).status === 0;
 // Local build is the default path (no registry login needed); --image alone uses the published image.
 let useLocal = flag("build-local") || !argv.includes("--image");
@@ -176,13 +180,14 @@ function startServer() {
     );
     if (run.status !== 0) throw new Error(`docker run failed: ${redact(run.stderr)}`);
   } else {
-    if (!existsSync("dist/http.js")) {
-      const b = spawnSync("npm", ["run", "build"], {
-        stdio: "inherit",
-        shell: process.platform === "win32",
-      });
-      if (b.status !== 0) throw new Error("npm run build failed");
-    }
+    // Node mode: make the checkout runnable (dependencies + fresh build) without manual steps.
+    const sh = process.platform === "win32";
+    const run = (args, what) => {
+      const r = spawnSync("npm", args, { stdio: "inherit", shell: sh });
+      if (r.status !== 0) throw new Error(`${what} failed (npm ${args.join(" ")})`);
+    };
+    if (!existsSync("node_modules")) run(["ci", "--ignore-scripts"], "dependency install");
+    run(["run", "build"], "build");
     child = spawn(process.execPath, ["dist/http.js"], { env: { ...process.env, ...runtimeEnv } });
     child.stdout.on("data", (d) => (nodeLog += d));
     child.stderr.on("data", (d) => (nodeLog += d));
