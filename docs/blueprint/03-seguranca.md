@@ -10,8 +10,8 @@ Aplicações LLM (2025) e LGPD (Lei 13.709/2018).
 | Classe | Exemplos | Regra no MCP |
 |---|---|---|
 | **Restrito** | Senhas, tokens, biometria (`TSIUSU`, `TGFVEN`), `SALARIO`, credenciais técnicas, `x-api-key`, `jsessionid` | **Nunca** retornar nem logar. Removido em duas camadas (add-on + MCP) |
-| **Pessoal sensível ao contexto** | CPF, dados de funcionário, hierarquia, vínculo PJ, e-mail e telefone pessoais | Só com escopo `pessoas`; mascarado por padrão |
-| **Confidencial de negócio** | Preços de contrato, valores de nota, oportunidades | Escopos `comercial`/`financeiro` |
+| **Pessoal sensível ao contexto** | CPF, dados de funcionário, hierarquia, vínculo PJ, e-mail e telefone pessoais | Só com escopo `people`; mascarado por padrão |
+| **Confidencial de negócio** | Preços de contrato, valores de nota, oportunidades | Escopos `commercial`/`finance` |
 | **Interno** | Cadastro de produto/serviço, razão social, CNPJ de PJ | Escopo básico de leitura |
 
 ## Modelo de ameaças (STRIDE resumido)
@@ -55,16 +55,16 @@ O servidor é um **OAuth 2.1 Resource Server**, conforme a especificação MCP:
 
 | Escopo | Tools |
 |---|---|
-| `sankhya.cadastro.read` | produto, serviço, grupo empresarial |
-| `sankhya.parceiro.read` | parceiro, contato |
-| `sankhya.comercial.read` | oportunidade, vendedor, contrato |
-| `sankhya.financeiro.read` | nota, contrato (com preços) |
-| `sankhya.pessoas.read` | funcionário, hierarquia, liderança, vínculo PJ |
-| `sankhya.acesso.read` | usuário, relacionamento de usuário |
-| `sankhya.integracao.read` | evento da fila de integração |
+| `sankhya.catalog.read` | produto, serviço, grupo empresarial |
+| `sankhya.partner.read` | parceiro, contato |
+| `sankhya.commercial.read` | oportunidade, vendedor, contrato |
+| `sankhya.finance.read` | nota, contrato (com preços) |
+| `sankhya.people.read` | funcionário, hierarquia, liderança, vínculo PJ |
+| `sankhya.access.read` | usuário, relacionamento de usuário |
+| `sankhya.integration.read` | evento da fila de integração |
 
-Escopos são agrupados em **perfis** (grupos do IdP): `comercial`, `financeiro`,
-`pessoas`, `integracao-admin`. O `tools/list` pode ser filtrado pelos escopos do
+Escopos são agrupados em **perfis** (grupos do IdP): `commercial`, `finance`,
+`people`, `integration-admin`. O `tools/list` pode ser filtrado pelos escopos do
 token, para o modelo não "ver" ferramentas que não pode usar.
 
 ## Autenticação no Sankhya (saída)
@@ -86,8 +86,8 @@ token, para o modelo não "ver" ferramentas que não pode usar.
 ## Autorização e minimização de dados
 
 1. **Escopo por tool** (obrigatório).
-2. **Perfil de dados por tool**: lista de campos permitidos por perfil (`padrao`,
-   `ampliado`). Campos fora da lista não saem, mesmo que o add-on os envie. Isso
+2. **Perfil de dados por tool**: lista de campos permitidos por perfil (`default`,
+   `extended`). Campos fora da lista não saem, mesmo que o add-on os envie. Isso
    complementa `AD_AYKO_CONFIG_FIELD`, que é global por endpoint e não por usuário.
 3. **Mascaramento padrão**: CPF `***.456.789-**`, e-mail `j***@dominio.com`, telefone
    `(11) *****-4321`. CNPJ de pessoa jurídica não é mascarado. Perfis com base legal
@@ -96,7 +96,7 @@ token, para o modelo não "ver" ferramentas que não pode usar.
    `PASSWORD`, `TOKEN`, `HASH`, `BIOMETRIA`, `SALARIO`, `SECRET`, `INTERNO` são
    descartadas em qualquer nível do JSON.
 5. **Finalidade (LGPD art. 6º)**: cada tool documenta a finalidade; consultas a dados
-   de pessoas exigem escopo `pessoas` e são auditadas com destaque.
+   de pessoas exigem escopo `people` e são auditadas com destaque.
 
 ## Prompt injection e segurança do agente
 
@@ -117,7 +117,7 @@ O MCP não persiste dados do ERP, mas o segundo cérebro pode memorizar resposta
 manter conformidade:
 
 - Respostas carregam `_meta` com `classificacao` (`interno`, `confidencial`,
-  `pessoal`) e `cacheavelAte` (ISO 8601), para o consumidor decidir retenção.
+  `pessoal`) e `cacheableUntil` (ISO 8601), para o consumidor decidir retenção.
 - Dados `pessoal` e `restrito` **não** devem ser gravados em memória de longo prazo
   (ex.: o ai-memory `ayko/*`); o segundo cérebro deve guardar referências
   (`codParc`, `numContrato`) e reconsultar.

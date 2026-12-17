@@ -1,0 +1,97 @@
+import { z } from "zod";
+
+const bool = z
+  .enum(["true", "false"])
+  .default("false")
+  .transform((v) => v === "true");
+
+const schema = z.object({
+  MCP_ENV: z.enum(["dev", "uat", "prd"]).default("dev"),
+  MCP_HOST: z.string().default("127.0.0.1"),
+  // Phase 0 has no user auth. Binding beyond loopback is only for containers whose port is
+  // published on the HOST loopback (docker run -p 127.0.0.1:8080:8080). Never expose it otherwise.
+  MCP_ALLOW_UNAUTHENTICATED_BIND: bool,
+  MCP_PORT: z.coerce.number().int().min(1).max(65535).default(8080),
+  LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
+
+  SANKHYA_BASE_URL: z.url(),
+  SANKHYA_ALLOW_INSECURE_HTTP: bool,
+  SANKHYA_LOGIN_PATH: z.string().startsWith("/").default("/mge/service.sbr"),
+  SANKHYA_ADDON_PATH: z.string().startsWith("/").default("/aykoconnect/service.sbr"),
+  SANKHYA_CONNECT_TIMEOUT_MS: z.coerce.number().int().positive().default(2000),
+  SANKHYA_TIMEOUT_MS: z.coerce.number().int().positive().default(8000),
+  SANKHYA_MAX_CONCURRENCY: z.coerce.number().int().positive().default(8),
+  SANKHYA_SESSION_MAX_AGE_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(20 * 60_000),
+
+  // Phase 0 reads secrets from the environment. Phase 2 replaces this with Key Vault
+  // (see SecretProvider); nothing else in the code base reads these variables.
+  SANKHYA_USER: z.string().min(1),
+  SANKHYA_PASSWORD: z.string().min(1),
+  AYKO_API_KEY: z.string().min(1),
+  AUDIT_HMAC_KEY: z.string().min(16).optional(),
+});
+
+export interface AppConfig {
+  env: "dev" | "uat" | "prd";
+  host: string;
+  allowUnauthenticatedBind: boolean;
+  port: number;
+  logLevel: "fatal" | "error" | "warn" | "info" | "debug" | "trace";
+  sankhya: {
+    baseUrl: URL;
+    loginPath: string;
+    addonPath: string;
+    connectTimeoutMs: number;
+    timeoutMs: number;
+    maxConcurrency: number;
+    sessionMaxAgeMs: number;
+  };
+  secrets: { user: string; password: string; apiKey: string; auditHmacKey: string | undefined };
+}
+
+export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
+  const parsed = schema.safeParse(source);
+  if (!parsed.success) {
+    // Names and reasons only: never echo values (they may be secrets).
+    const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
+    throw new Error(`Invalid configuration: ${issues.join("; ")}`);
+  }
+  const e = parsed.data;
+  const baseUrl = new URL(e.SANKHYA_BASE_URL);
+
+  if (baseUrl.protocol !== "https:") {
+    const allowed = e.MCP_ENV === "dev" && e.SANKHYA_ALLOW_INSECURE_HTTP;
+    if (!allowed) {
+      throw new Error(
+        "SANKHYA_BASE_URL must use https. Plain http is only accepted with MCP_ENV=dev and SANKHYA_ALLOW_INSECURE_HTTP=true.",
+      );
+    }
+  }
+
+  return {
+    env: e.MCP_ENV,
+    host: e.MCP_HOST,
+    allowUnauthenticatedBind: e.MCP_ALLOW_UNAUTHENTICATED_BIND,
+    port: e.MCP_PORT,
+    logLevel: e.LOG_LEVEL,
+    sankhya: {
+      baseUrl,
+      loginPath: e.SANKHYA_LOGIN_PATH,
+      addonPath: e.SANKHYA_ADDON_PATH,
+      connectTimeoutMs: e.SANKHYA_CONNECT_TIMEOUT_MS,
+      timeoutMs: e.SANKHYA_TIMEOUT_MS,
+      maxConcurrency: e.SANKHYA_MAX_CONCURRENCY,
+      sessionMaxAgeMs: e.SANKHYA_SESSION_MAX_AGE_MS,
+    },
+    secrets: {
+      user: e.SANKHYA_USER,
+      password: e.SANKHYA_PASSWORD,
+      apiKey: e.AYKO_API_KEY,
+      auditHmacKey: e.AUDIT_HMAC_KEY,
+    },
+  };
+}

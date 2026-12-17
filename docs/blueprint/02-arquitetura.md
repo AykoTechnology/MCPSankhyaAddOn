@@ -42,9 +42,9 @@
    exatamente o identificador deste servidor (RFC 8707); tokens emitidos para outras
    APIs são rejeitados com `401` e `WWW-Authenticate` apontando para o
    *Protected Resource Metadata* (RFC 9728).
-3. **AuthZ**: o escopo exigido pela tool (ex.: `sankhya.parceiro.read`) precisa estar
-   no token; o perfil de dados (`padrao`, `pessoas`, `financeiro`…) define campos e
-   mascaramento. Sem permissão → erro de tool `ACESSO_NEGADO` (sem detalhes internos).
+3. **AuthZ**: o escopo exigido pela tool (ex.: `sankhya.partner.read`) precisa estar
+   no token; o perfil de dados (`default`, `people`, `finance`…) define campos e
+   mascaramento. Sem permissão → erro de tool `ACCESS_DENIED` (sem detalhes internos).
 4. **Validação**: o Zod valida a entrada; regras de "ao menos um filtro", filtros
    mutuamente exclusivos e formatos (CNPJ/CPF com dígito verificador, e-mail) são
    checadas **antes** de qualquer I/O.
@@ -66,7 +66,7 @@
 
 | Camada | Escolha | Motivo |
 |---|---|---|
-| Linguagem/runtime | **TypeScript** (strict) em **Node.js 24 LTS** | SDK MCP de referência e mais maduro; tipagem de ponta a ponta com Zod ([ADR-0001](../adr/0001-stack-typescript.md)) |
+| Linguagem/runtime | **TypeScript** (strict) em **Node.js 22+ (LTS)** | SDK MCP de referência e mais maduro; tipagem de ponta a ponta com Zod ([ADR-0001](../adr/0001-stack-typescript.md)) |
 | SDK MCP | `@modelcontextprotocol/sdk` 1.32.x (protocolo `2025-11-25`) | Oficial; suporta Streamable HTTP, `outputSchema`, `structuredContent`, auth helpers |
 | HTTP server | Express 5 ou Fastify 5 (via adaptador do SDK) | Middleware de auth/CORS/limites maduros |
 | Validação | Zod 4 | Gera JSON Schema para `inputSchema`/`outputSchema` |
@@ -126,20 +126,20 @@ autorização, validação, cache, projeção, mascaramento e auditoria. Esboço
 
 ```ts
 export const buscarParceiro = defineTool({
-  name: "sankhya_parceiro_buscar",
+  name: "sankhya_partner_get",
   title: "Buscar parceiro (cliente/fornecedor)",
   description:
     "Busca um parceiro do Sankhya pelo código (codParc) ou CPF/CNPJ. " +
     "Use para identificar o cliente antes de consultar contratos ou contatos. " +
     "Não faz busca por nome.",
-  scope: "sankhya.parceiro.read",
+  scope: "sankhya.partner.read",
   service: "AykoPartnerProfileSP.Get",          // resolvido em services.ts
   sensitivity: "interno",
   cache: { ttlSeconds: 120 },
   input: z.object({
     codParc: z.number().int().positive().optional(),
     documento: cpfOuCnpj.optional(),
-    incluirContatos: z.boolean().default(false),
+    includeContacts: z.boolean().default(false),
   }).refine(exatamenteUm(["codParc", "documento"])),
   toRequest: (i) => ({ codParc: i.codParc, document: i.documento }),
   output: parceiroSchema,                        // vira outputSchema

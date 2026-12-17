@@ -13,7 +13,7 @@ devolvido custa dinheiro, latência e qualidade de resposta).
 | Retry | 1 tentativa, *backoff* exponencial com *jitter* (200–600 ms) | Só para erros de rede/5xx/timeout; `Get` é idempotente |
 | Bulkhead global | 8 chamadas simultâneas por réplica | Ajustar com o time do ERP; fila de espera curta (≤ 2 s) |
 | Bulkhead por usuário | 2 simultâneas | Evita que um agente em loop monopolize |
-| Circuit breaker | Abre com ≥ 50% de falhas em 20 chamadas / 30 s; meio-aberto após 30 s | Responde `ERP_INDISPONIVEL` imediatamente quando aberto |
+| Circuit breaker | Abre com ≥ 50% de falhas em 20 chamadas / 30 s; meio-aberto após 30 s | Responde `ERP_UNAVAILABLE` imediatamente quando aberto |
 | Keep-alive | Pool `undici` com até 16 conexões | Reduz *handshake* TLS |
 | Janela de manutenção | *Feature flag* que desliga tools por domínio | Sem *deploy* |
 
@@ -23,7 +23,7 @@ Os valores devem ser validados em teste de carga em UAT (ver [07](07-qualidade-e
 
 | Limite | Padrão | Ao exceder |
 |---|---|---|
-| Por usuário (`sub`) | 60 chamadas/min, *token bucket* | `LIMITE_EXCEDIDO` + `tenteNovamenteEm` |
+| Por usuário (`sub`) | 60 chamadas/min, *token bucket* | `RATE_LIMITED` + `retryAfterSeconds` |
 | Por cliente (`client_id`) | 600 chamadas/min | idem |
 | Orçamento diário por usuário | 2.000 registros devolvidos / 20 MB | Bloqueio + alerta de segurança |
 | Tools de pessoas | 20 chamadas/h por usuário | Alerta ao encarregado de dados |

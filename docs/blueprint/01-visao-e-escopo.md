@@ -18,10 +18,10 @@ escolher a ferramenta certa e gastar poucos tokens.
 | Persona / cliente | Uso típico | Perfil de acesso |
 |---|---|---|
 | Segundo cérebro (agente) em nome de um colaborador | "Qual o status do contrato 1234 e quem é o contato financeiro?" | Escopos do colaborador autenticado |
-| Comercial / CS | Visão do cliente, oportunidades, contratos | `comercial` |
-| Financeiro / faturamento | Notas, contratos, preços | `financeiro` |
-| RH / gestão | Funcionários, hierarquia, liderança, vínculos PJ | `pessoas` (sensível) |
-| Operação de integração | Situação de um evento da fila (`eventId`) | `integracao-admin` |
+| Comercial / CS | Visão do cliente, oportunidades, contratos | `commercial` |
+| Financeiro / faturamento | Notas, contratos, preços | `finance` |
+| RH / gestão | Funcionários, hierarquia, liderança, vínculos PJ | `people` (sensível) |
+| Operação de integração | Situação de um evento da fila (`eventId`) | `integration-admin` |
 | Desenvolvedor | MCP Inspector / Claude Code em ambiente Dev | Dev, dados não produtivos |
 
 ## Escopo (MVP → v1)

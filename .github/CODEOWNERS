@@ -1,0 +1,6 @@
+# Security-sensitive paths require review from the security owners.
+# TODO: replace @AykoTechnology/security with the real team handle.
+/src/sankhya/services.ts   @AykoTechnology/security
+/src/data/sanitize.ts      @AykoTechnology/security
+/src/auth/                 @AykoTechnology/security
+/config/tool-policy*.yaml  @AykoTechnology/security
