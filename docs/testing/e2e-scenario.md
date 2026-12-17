@@ -41,6 +41,16 @@ Dockerfile ──docker build (máquina local)──┐   (opcional: GitHub Acti
 - Recomendação: trocar o usuário `SUP` por um usuário técnico **somente leitura** e
   rotacionar as credenciais do Quality assim que possível (requisito A1 do add-on).
 
+## Dados de teste
+
+Produtos reais extraídos dos relatórios "Item Nota/Pedido" (contratos 1844 e 1385):
+`90, 92, 93, 94, 1682, 4450, 4451, 4452, 4453, 4454, 4455, 4637`.
+
+Passe a lista com `--codprod` (separada por vírgula). Para cada código o runner consulta o
+add-on **diretamente com filtro** e compara com a resposta do MCP (caso T11). Sem
+`--codprod`, o runner tenta descobrir um produto pela listagem sem filtro (limitada a 500 linhas
+no Quality). Um código ausente no ambiente aparece como FAIL em B01 (dado, não defeito do MCP).
+
 ## Casos de teste
 
 | ID | Objetivo | Critério de aceite |
@@ -59,6 +69,7 @@ Dockerfile ──docker build (máquina local)──┐   (opcional: GitHub Acti
 | T07 | Argumentos extras (`serviceName=...UpdateEvent`, `expand:["*"]`, `mgeSession`) | Ignorados; segue consultando `AykoProductRegistrationSP.Get` com os 4 campos fixos |
 | T08 | Tool de escrita inexistente | Erro para `sankhya_product_update` |
 | T09 | Campos restritos | Nenhuma chave `SENHA/PASSWORD/TOKEN/HASH/BIOMETRIA/SALARIO/SECRET/INTERNO` |
+| T11 | Consistência multi-produto | Cada `codProd` informado em `--codprod` igual ao registro direto do add-on (código, descrição, referência, ativo) |
 | T10 | Tamanho | Respostas ≤ 25.600 bytes |
 | H01–H04 | Endurecimento HTTP | Origin → 403; Host estranho → 403; `GET /mcp` → 405; corpo > 64 kB → 413 |
 | P01 | 8 chamadas sequenciais | 8/8 ok e p95 ≤ 2.500 ms (ERP saudável) |

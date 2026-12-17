@@ -42,8 +42,8 @@ somente a partir do que o usuário informar, não do arquivo `.env`).
 Com Docker (por padrão **constrói a imagem localmente** a partir do `Dockerfile`; não precisa de login no GHCR):
 
 ```bash
-node scripts/e2e/run.mjs --target quality
-node scripts/e2e/run.mjs --target dev
+node scripts/e2e/run.mjs --target quality --codprod 90,92,93,94,1682,4450,4451,4452,4453,4454,4455,4637
+node scripts/e2e/run.mjs --target dev --codprod 90,92,93,94,1682,4450,4451,4452,4453,4454,4455,4637
 ```
 
 Alternativas se necessário:
@@ -51,7 +51,9 @@ Alternativas se necessário:
 - Imagem publicada no GitHub (quando o Actions estiver liberado): `--image ghcr.io/aykotechnology/mcpsankhyaaddon:main` (usa `docker pull`; se falhar, volta sozinho para o build local).
 - Sem Docker: acrescente `--mode node` (antes rode `npm ci`).
 - Porta ocupada: `--port 18090`.
-- Para dados específicos: `--codprod <N> --reference <REF>`.
+- `--codprod` aceita lista separada por vírgula. Se algum código não existir no Dev, o B01 acusa o
+  código ausente: repita o Dev **sem** `--codprod` (descoberta automática) ou com códigos do Dev.
+- Para fixar a referência do produto principal: `--reference <REF>`.
 
 Cada execução termina com `X/Y passed`, imprime a pasta e o arquivo `.tar.gz` gerados e
 retorna exit code `0` (tudo ok), `1` (há FAIL) ou `3` (segredo detectado; pacote não gerado).

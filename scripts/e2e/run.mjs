@@ -360,6 +360,73 @@ async function baseline() {
   return { count: body.length, sample, stats };
 }
 
+async function directProducts(codes) {
+  const login = await sankhyaCall(
+    "/mge/service.sbr",
+    "MobileLoginSP.login",
+    null,
+    {},
+    { requestBody: { NOMUSU: { $: env.SANKHYA_USER }, INTERNO: { $: env.SANKHYA_PASSWORD } } },
+  );
+  const session = login.json?.responseBody?.jsessionid?.$;
+  if (!session) throw new Error(`direct login failed (http ${login.status})`);
+  const out = [];
+  try {
+    for (const code of codes) {
+      const r = await sankhyaCall(
+        "/aykoconnect/service.sbr",
+        "AykoProductRegistrationSP.Get",
+        session,
+        { "x-api-key": env.AYKO_API_KEY },
+        { requestBody: { request: { codProd: code } } },
+      );
+      const body = r.json?.responseBody?.body;
+      if (!Array.isArray(body)) throw new Error(`direct Get failed for ${code} (http ${r.status})`);
+      const first = body[0];
+      out.push({
+        code,
+        rows: body.length,
+        columnCount: first ? Object.keys(first).length : 0,
+        // Only the four columns the MCP projects are kept as evidence.
+        raw: first && {
+          CODPROD: first.CODPROD,
+          DESCRPROD: first.DESCRPROD,
+          REFERENCIA: first.REFERENCIA,
+          ATIVO: first.ATIVO,
+        },
+        reference: String(first?.REFERENCIA ?? "").trim() || undefined,
+      });
+    }
+  } finally {
+    await sankhyaCall(
+      "/mge/service.sbr",
+      "MobileLoginSP.logout",
+      session,
+      {},
+      {
+        requestBody: {},
+      },
+    ).catch(() => {});
+  }
+  return out;
+}
+
+/** MCP item vs the add-on's raw record: same product, same text (whitespace-normalized), same flag. */
+function matchesRaw(item, raw) {
+  if (!item || !raw) return false;
+  const norm = (v) =>
+    String(v ?? "")
+      .replace(/\s+/g, " ")
+      .trim();
+  const flagOf = (v) => (v === "S" ? true : v === "N" ? false : null);
+  return (
+    item.codProd === Number(raw.CODPROD) &&
+    norm(item.description) === norm(raw.DESCRPROD) &&
+    norm(item.reference) === norm(raw.REFERENCIA) &&
+    item.active === flagOf(raw.ATIVO)
+  );
+}
+
 // ---------- scenario ----------
 const BLOCKED = /SENHA|PASSWORD|TOKEN|HASH|BIOMETRIA|SALARIO|SECRET|INTERNO/i;
 const keysDeep = (v, acc = []) => {
@@ -421,11 +488,45 @@ async function scenario() {
   );
 
   // --- test data ---
-  let data = {
-    codProd: arg("codprod") ? Number(arg("codprod")) : undefined,
-    reference: arg("reference"),
-  };
-  if (!flag("skip-baseline")) {
+  const codes = String(arg("codprod", ""))
+    .split(",")
+    .map((x) => Number(x.trim()))
+    .filter((n) => Number.isInteger(n) && n > 0);
+  let data = { codProd: codes[0], reference: arg("reference") };
+  let direct = [];
+  if (codes.length > 0 && !flag("skip-baseline")) {
+    try {
+      direct = await directProducts(codes);
+      save("raw/B01-direct-addon-products.json", {
+        note: "Direct add-on calls WITH a codProd filter (test tooling only). Only the 4 projected columns are kept.",
+        products: direct,
+      });
+      const missing = direct.filter((d) => d.rows === 0).map((d) => d.code);
+      record(
+        "B01",
+        "baseline: the add-on returns every requested product directly",
+        "login ok, each codProd returns >= 1 row",
+        missing.length === 0,
+        `${direct.length - missing.length}/${direct.length} found${missing.length ? `; missing: ${missing.join(",")}` : ""}; columns per record: ${direct[0]?.columnCount}`,
+      );
+      const first = direct.find((d) => d.rows > 0);
+      if (first)
+        data = {
+          codProd: first.code,
+          reference: data.reference ?? first.reference,
+          raw: first.raw,
+        };
+    } catch (e) {
+      record(
+        "B01",
+        "baseline: the add-on returns every requested product directly",
+        "login ok, each codProd returns >= 1 row",
+        false,
+        String(e.message),
+      );
+    }
+  }
+  if (codes.length === 0 && !flag("skip-baseline")) {
     try {
       const b = await baseline();
       save("raw/B01-baseline-direct-addon.json", {
@@ -485,17 +586,11 @@ async function scenario() {
       `total=${sc(byCode)?.total} item=${JSON.stringify(item)} ${byCode.ms}ms`,
     );
     if (data.raw) {
-      const same =
-        item &&
-        String(item.description ?? "").trim() ===
-          String(data.raw.DESCRPROD ?? "")
-            .trim()
-            .replace(/\s+/g, " ") &&
-        String(item.reference ?? "") === String(data.raw.REFERENCIA ?? "");
+      const same = matchesRaw(item, data.raw);
       record(
         "T02",
         "MCP projection matches the add-on's raw record",
-        "description/reference equal baseline",
+        "codProd, description, reference and active equal the direct add-on record",
         Boolean(same),
         same
           ? "equal"
@@ -522,6 +617,31 @@ async function scenario() {
         "SKIPPED: the chosen product has no reference; pass --reference R to exercise this case",
       );
     }
+  }
+  const checkable = direct.filter((d) => d.rows > 0);
+  if (checkable.length > 0) {
+    const rows = [];
+    for (const d of checkable) {
+      const r = await callTool("sankhya_product_get", { codProd: d.code });
+      allBodies.push(r.json);
+      const item = sc(r)?.items?.[0];
+      rows.push({
+        code: d.code,
+        ok: matchesRaw(item, d.raw),
+        ms: r.ms,
+        mcp: item,
+        expected: d.raw,
+      });
+    }
+    save("raw/T11-multi-product-consistency.json", rows);
+    const bad = rows.filter((x) => !x.ok).map((x) => x.code);
+    record(
+      "T11",
+      `MCP matches the add-on for each of the ${rows.length} provided product(s)`,
+      "every product equal to its direct add-on record",
+      bad.length === 0,
+      bad.length === 0 ? `all ${rows.length} equal` : `mismatch: ${bad.join(",")} (see raw/T11)`,
+    );
   }
   const nf = await callTool("sankhya_product_get", {
     reference: `ZZ-NOT-EXISTS-${randomBytes(3).toString("hex")}`,
