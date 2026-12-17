@@ -7,8 +7,7 @@ imagem publicada no GitHub, e o resultado volta como pacote de evidências.
 ## Visão geral
 
 ```text
-GitHub Actions ──build──▶ ghcr.io/aykotechnology/mcpsankhyaaddon:<tag>
-                                   │ docker pull (máquina local, rede Ayko)
+Dockerfile ──docker build (máquina local)──┐   (opcional: GitHub Actions ──▶ ghcr.io/…:<tag> via --image)
                                    ▼
    scripts/e2e/run.mjs ──▶ contêiner MCP ──▶ Sankhya (Dev: localhost:8080 | Quality: 10.2.18.86:8380)
         │                       ▲
@@ -23,7 +22,7 @@ GitHub Actions ──build──▶ ghcr.io/aykotechnology/mcpsankhyaaddon:<tag>
 |---|---|
 | Rede | Máquina com acesso ao Sankhya do alvo (Dev local ou Quality na rede Ayko) |
 | Credenciais | Arquivos **locais e ignorados pelo Git** `.env.development` e `.env.quality` na raiz do repositório. Nunca são commitados, impressos ou incluídos nas evidências |
-| Docker | Docker Desktop/Engine rodando; `docker login ghcr.io` com um PAT `read:packages` (ou use `--build-local`). Sem Docker: `--mode node` (Node ≥ 22.12, roda `npm ci` antes) |
+| Docker | Docker Desktop/Engine rodando. **Padrão: build local** do `Dockerfile` (sem login em registry). Para usar a imagem do GHCR: `--image ghcr.io/aykotechnology/mcpsankhyaaddon:main` + `docker login ghcr.io` (PAT `read:packages`); se o pull falhar, cai no build local. Sem Docker: `--mode node` (Node ≥ 22.12, `npm ci` antes) |
 | Porta | O MCP publica em `127.0.0.1:18080` (a 8080 costuma ser o próprio Sankhya Dev). Mude com `--port` |
 | Dados | Pelo menos 1 produto cadastrado com `REFERENCIA`. O runner descobre um automaticamente (baseline) ou use `--codprod` e `--reference` |
 

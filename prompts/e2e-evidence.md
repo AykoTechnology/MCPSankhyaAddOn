@@ -19,8 +19,8 @@ Você é um agente de QA executando o cenário E2E do servidor MCP Sankhya, desc
    `jsessionid`. Se algum aparecer num log, pare e avise.
 4. Não faça `git push` nem abra PR. As evidências ficam só na pasta `evidence/`
    (ignorada pelo Git).
-5. Se `docker login ghcr.io` for necessário, **peça ao usuário para fazê-lo** no terminal
-   dele. Não peça o token no chat.
+5. Se `docker login ghcr.io` for necessário (só no modo `--image`), **peça ao usuário para
+   fazê-lo** no terminal dele. Não peça o token no chat.
 
 ## Passo 1 — Pré-checagem
 
@@ -39,7 +39,7 @@ somente a partir do que o usuário informar, não do arquivo `.env`).
 
 ## Passo 2 — Executar o Quality e depois o Dev
 
-Com Docker (imagem publicada no GitHub):
+Com Docker (por padrão **constrói a imagem localmente** a partir do `Dockerfile`; não precisa de login no GHCR):
 
 ```bash
 node scripts/e2e/run.mjs --target quality
@@ -48,7 +48,7 @@ node scripts/e2e/run.mjs --target dev
 
 Alternativas se necessário:
 
-- Sem acesso ao GHCR: acrescente `--build-local` (constrói a imagem na própria máquina).
+- Imagem publicada no GitHub (quando o Actions estiver liberado): `--image ghcr.io/aykotechnology/mcpsankhyaaddon:main` (usa `docker pull`; se falhar, volta sozinho para o build local).
 - Sem Docker: acrescente `--mode node` (antes rode `npm ci`).
 - Porta ocupada: `--port 18090`.
 - Para dados específicos: `--codprod <N> --reference <REF>`.

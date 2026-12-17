@@ -41,8 +41,9 @@ npm run dev:stdio                   # transporte stdio, p/ MCP Inspector
 npm run typecheck && npm run lint && npm test
 ```
 
-Imagem de contêiner (publicada pelo GitHub Actions em `ghcr.io/aykotechnology/mcpsankhyaaddon`):
-`docker pull ghcr.io/aykotechnology/mcpsankhyaaddon:main`. Execução E2E com evidências:
+Imagem de contêiner: `docker build -t mcp-sankhya .` (o GitHub Actions também publica em
+`ghcr.io/aykotechnology/mcpsankhyaaddon`, quando a cobrança do Actions estiver ativa). Execução E2E
+com evidências (constrói a imagem localmente):
 `node scripts/e2e/run.mjs --target quality` (ver [cenário](docs/testing/e2e-scenario.md)).
 
 Teste manual com o MCP Inspector: `npx @modelcontextprotocol/inspector` e aponte para

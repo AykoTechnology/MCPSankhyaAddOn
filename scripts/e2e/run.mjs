@@ -49,6 +49,8 @@ const image = arg("image", "ghcr.io/aykotechnology/mcpsankhyaaddon:main");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const outDir = join(arg("out", "evidence"), `${target}-${stamp}`);
 const dockerOk = spawnSync("docker", ["info"], { stdio: "ignore" }).status === 0;
+// Local build is the default path (no registry login needed); --image alone uses the published image.
+let useLocal = flag("build-local") || !argv.includes("--image");
 const mode = arg("mode", dockerOk ? "docker" : "node");
 
 // ---------- env file ----------
@@ -137,13 +139,16 @@ function startServer() {
         .join("\n") + "\n",
     );
     chmodSync(f, 0o600);
-    if (flag("build-local")) {
+    if (!useLocal) {
+      const p = spawnSync("docker", ["pull", image], { stdio: "inherit" });
+      if (p.status !== 0) {
+        console.warn(`docker pull failed for ${image}; falling back to a local build.`);
+        useLocal = true;
+      }
+    }
+    if (useLocal) {
       const b = spawnSync("docker", ["build", "-t", "mcp-sankhya:e2e", "."], { stdio: "inherit" });
       if (b.status !== 0) throw new Error("docker build failed");
-    } else {
-      const p = spawnSync("docker", ["pull", image], { stdio: "inherit" });
-      if (p.status !== 0)
-        throw new Error(`docker pull failed for ${image} (docker login ghcr.io needed?)`);
     }
     container = `mcp-sankhya-e2e-${randomBytes(3).toString("hex")}`;
     const run = spawnSync(
@@ -165,7 +170,7 @@ function startServer() {
         "ALL",
         "--security-opt",
         "no-new-privileges",
-        flag("build-local") ? "mcp-sankhya:e2e" : image,
+        useLocal ? "mcp-sankhya:e2e" : image,
       ],
       { encoding: "utf8" },
     );
@@ -667,13 +672,13 @@ try {
     sankhyaOrigin: baseUrl.origin,
     image:
       mode === "docker"
-        ? flag("build-local")
+        ? useLocal
           ? "mcp-sankhya:e2e (local build)"
           : image
         : "local build (dist/)",
     gitSha: spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim(),
     imageId:
-      mode === "docker" && !flag("build-local")
+      mode === "docker" && !useLocal
         ? spawnSync(
             "docker",
             ["image", "inspect", image, "--format", "{{.Id}} {{json .RepoDigests}}"],
