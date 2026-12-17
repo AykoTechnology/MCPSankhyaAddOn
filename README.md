@@ -41,6 +41,10 @@ npm run dev:stdio                   # transporte stdio, p/ MCP Inspector
 npm run typecheck && npm run lint && npm test
 ```
 
+Imagem de contêiner (publicada pelo GitHub Actions em `ghcr.io/aykotechnology/mcpsankhyaaddon`):
+`docker pull ghcr.io/aykotechnology/mcpsankhyaaddon:main`. Execução E2E com evidências:
+`node scripts/e2e/run.mjs --target quality` (ver [cenário](docs/testing/e2e-scenario.md)).
+
 Teste manual com o MCP Inspector: `npx @modelcontextprotocol/inspector` e aponte para
 `http://127.0.0.1:8080/mcp` (Streamable HTTP).
 
@@ -58,6 +62,8 @@ Teste manual com o MCP Inspector: `npx @modelcontextprotocol/inspector` e aponte
 | [08 – Roadmap](docs/blueprint/08-roadmap.md) | Fases, entregas e critérios de aceite |
 | [09 – Requisitos para o add-on](docs/blueprint/09-requisitos-para-o-addon.md) | Mudanças recomendadas no SankhyaAddOn |
 | [10 – Fase 0: status](docs/blueprint/10-fase-0-status.md) | O que foi entregue e o que falta para fechar a fase |
+| [Cenário E2E e evidências](docs/testing/e2e-scenario.md) | Teste contra o Sankhya real (Dev/Quality), imagem no GHCR e coleta de evidências |
+| [Prompt de execução E2E](prompts/e2e-evidence.md) | Prompt para Claude CLI / Antigravity executar o cenário localmente |
 | [ADRs](docs/adr/) | Decisões de arquitetura registradas |
 | [config/](config/) | Exemplos de política de tools e variáveis de ambiente |
 

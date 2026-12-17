@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DENIED_SERVICES,
   SANKHYA_SERVICES,
   isReadOnlyServiceName,
   resolveService,
@@ -32,6 +33,13 @@ describe("service allowlist (security #1)", () => {
     ]) {
       expect(isReadOnlyServiceName(bad), bad).toBe(false);
     }
+  });
+
+  it("keeps explicitly denied read services out of the allowlist", () => {
+    for (const denied of Object.keys(DENIED_SERVICES)) {
+      expect(Object.values(SANKHYA_SERVICES)).not.toContain(denied);
+    }
+    expect(Object.values(SANKHYA_SERVICES)).not.toContain("AykoEmployeePayslipSP.Get");
   });
 
   it("resolveService refuses unknown keys", () => {

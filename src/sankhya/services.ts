@@ -9,6 +9,8 @@ export const SANKHYA_SERVICES = {
   businessGroup: "AykoBusinessGroupProfileSP.Get",
   contact: "AykoContactProfileSP.Get",
   contract: "AykoContractRegistrationSP.Get",
+  contractMeasurement: "AykoContractMeasurementSP.Get",
+  contractVendorLink: "AykoContractVendorLinkSP.Get",
   employeeHierarchy: "AykoEmployeeHierarchySP.Get",
   employee: "AykoEmployeeProfileSP.Get",
   integrationEvent: "AykoEventProfileSP.Get",
@@ -22,6 +24,14 @@ export const SANKHYA_SERVICES = {
   user: "AykoUserProfileSP.Get",
   userRelationship: "AykoUserRelationshipSP.Get",
   contractorLink: "AykoVinculoPJProfileSP.Get",
+} as const;
+
+/**
+ * Existing add-on read services that must NOT be reachable, with the reason.
+ * AykoEmployeePayslipSP.Get returns the payslip PDF (base64): restricted data, huge payloads.
+ */
+export const DENIED_SERVICES = {
+  "AykoEmployeePayslipSP.Get": "payslip PDF is restricted data",
 } as const;
 
 export type ServiceKey = keyof typeof SANKHYA_SERVICES;

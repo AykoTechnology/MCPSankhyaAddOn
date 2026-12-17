@@ -30,3 +30,15 @@ envelope, remoção de `SENHA`, erro de filtro e auditoria sem PII.
 3. Rodar o MCP Inspector contra o Dev (critério de aceite).
 4. Trocar o handle do CODEOWNERS.
 5. Tracing OpenTelemetry (hoje só logs/auditoria); entra com métricas na Fase 1.
+
+## Atualização — imagem e E2E (2026-12-17)
+
+- `Dockerfile` (distroless, não-root) e `.github/workflows/image.yml` (verify → build → push
+  em `ghcr.io/aykotechnology/mcpsankhyaaddon`, SBOM + provenance). **A imagem ainda não foi
+  construída**: este ambiente não tem daemon Docker; o primeiro build acontece no GitHub.
+- `scripts/e2e/run.mjs`, `docs/testing/e2e-scenario.md` e `prompts/e2e-evidence.md`:
+  25 verificações (servidor, tool, hardening, desempenho, logs). Validado aqui apenas contra
+  um ERP **simulado** com segredos falsos (25/25, nenhum segredo nas evidências).
+- Execução contra Dev/Quality reais: **pendente**, depende da rede local da Ayko.
+- Coleção Postman confirmou o envelope e as colunas `CODPROD/DESCRPROD/REFERENCIA`
+  (sem `ATIVO` no exemplo publicado) e os erros 400/401/403/422.

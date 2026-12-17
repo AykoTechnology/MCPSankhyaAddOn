@@ -61,6 +61,16 @@ os testes de contrato precisam ser atualizados juntos.
 > add-on de propósito.** Listagens amplas só serão oferecidas quando o add-on tiver
 > paginação ([09](09-requisitos-para-o-addon.md)).
 
+## Services do add-on fora do catálogo atual
+
+Encontrados na coleção Postman do add-on (dezembro/2026):
+
+| Service | Decisão |
+|---|---|
+| `AykoContractMeasurementSP.Get` (`contractId`, `baseProductCode`, `measurementId`) | Na allowlist; tool `sankhya_contract_measurement_get` prevista para a Onda 2 |
+| `AykoContractVendorLinkSP.Get` (`vendorContractId`, `linkId`, `customerContractId`, `customerProductCode`) | Na allowlist; tool `sankhya_contract_vendor_link_get` prevista para a Onda 2 |
+| `AykoEmployeePayslipSP.Get` (retorna o **PDF do holerite** em base64) | **Bloqueado** (`DENIED_SERVICES`): dado restrito e respostas gigantes. Só reavaliar com decisão formal de RH/DPO |
+
 ## Tools compostas (Onda 2+)
 
 Orquestram várias chamadas `Get` respeitando os mesmos escopos (cada sub-chamada é

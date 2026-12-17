@@ -1,0 +1,22 @@
+{
+  "note": "Error envelopes copied from the published (fictional) examples of the add-on Postman collection.",
+  "400": { "codigo": "REQUISICAO_INVALIDA", "mensagem": "O corpo da requisição é obrigatório." },
+  "401": { "codigo": "NAO_AUTORIZADO", "mensagem": "Chave de API inválida." },
+  "403": {
+    "codigo": "ACESSO_NEGADO",
+    "mensagem": "O usuário não possui escopo para escrita de perfil."
+  },
+  "422": {
+    "codigo": "REGRA_DE_NEGOCIO",
+    "mensagem": "O registro informado não pode ser processado."
+  },
+  "200": {
+    "status": "1",
+    "responseBody": {
+      "body": [
+        { "CODPROD": 1001, "DESCRPROD": "Licença fictícia", "REFERENCIA": "PRODUTO-EXEMPLO-001" }
+      ]
+    },
+    "serviceName": "string"
+  }
+}

@@ -8,6 +8,9 @@ const bool = z
 const schema = z.object({
   MCP_ENV: z.enum(["dev", "uat", "prd"]).default("dev"),
   MCP_HOST: z.string().default("127.0.0.1"),
+  // Phase 0 has no user auth. Binding beyond loopback is only for containers whose port is
+  // published on the HOST loopback (docker run -p 127.0.0.1:8080:8080). Never expose it otherwise.
+  MCP_ALLOW_UNAUTHENTICATED_BIND: bool,
   MCP_PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
 
@@ -35,6 +38,7 @@ const schema = z.object({
 export interface AppConfig {
   env: "dev" | "uat" | "prd";
   host: string;
+  allowUnauthenticatedBind: boolean;
   port: number;
   logLevel: "fatal" | "error" | "warn" | "info" | "debug" | "trace";
   sankhya: {
@@ -71,6 +75,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
   return {
     env: e.MCP_ENV,
     host: e.MCP_HOST,
+    allowUnauthenticatedBind: e.MCP_ALLOW_UNAUTHENTICATED_BIND,
     port: e.MCP_PORT,
     logLevel: e.LOG_LEVEL,
     sankhya: {

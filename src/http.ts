@@ -112,8 +112,15 @@ export function createHttpServer(app: App): Server {
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("http.ts")) {
   const app = createApp();
   if (!LOOPBACK.has(app.config.host)) {
-    // Phase 0 has no user authentication (Phase 1: OAuth 2.1). Refuse to expose it on a network.
-    throw new Error(`Phase 0 only binds to loopback; refusing MCP_HOST=${app.config.host}`);
+    // Phase 0 has no user authentication (Phase 1: OAuth 2.1). A non-loopback bind is only
+    // acceptable inside a container whose port is published on the host loopback.
+    if (!app.config.allowUnauthenticatedBind) {
+      throw new Error(
+        `Phase 0 only binds to loopback; refusing MCP_HOST=${app.config.host}. ` +
+          "Containers must set MCP_ALLOW_UNAUTHENTICATED_BIND=true and publish -p 127.0.0.1:PORT:PORT.",
+      );
+    }
+    app.logger.warn("unauthenticated bind enabled: publish the port on the host loopback only");
   }
   const server = createHttpServer(app);
   server.listen(app.config.port, app.config.host, () => {

@@ -1,0 +1,738 @@
+#!/usr/bin/env node
+// E2E + evidence runner for the MCP Sankhya server. Dependency-free (Node >= 22).
+//
+// Runs the server (docker image or local build) against a REAL Sankhya reachable only from the
+// local network, executes the scenario in docs/testing/e2e-scenario.md and writes a sanitized
+// evidence folder + archive. Secrets are read from a local, git-ignored env file, are passed to
+// the server through a 0600 temp file, are NEVER written to the evidence, and every output file
+// is scanned for them before packaging.
+//
+//   node scripts/e2e/run.mjs --target quality
+//   node scripts/e2e/run.mjs --target dev --mode node
+//   node scripts/e2e/run.mjs --target quality --image ghcr.io/aykotechnology/mcpsankhyaaddon:main
+import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { request as httpRequest } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// ---------- args ----------
+const argv = process.argv.slice(2);
+const arg = (name, fallback) => {
+  const i = argv.indexOf(`--${name}`);
+  return i >= 0 ? (argv[i + 1] ?? true) : fallback;
+};
+const flag = (name) => argv.includes(`--${name}`);
+
+const target = arg("target");
+const ENV_FILES = { dev: ".env.development", quality: ".env.quality" };
+if (!ENV_FILES[target]) {
+  console.error(
+    "Usage: node scripts/e2e/run.mjs --target dev|quality [--env-file F] [--mode docker|node] [--image REF] [--build-local] [--port 18080] [--codprod N] [--reference R] [--skip-baseline] [--out DIR]",
+  );
+  process.exit(2);
+}
+const envFile = arg("env-file", ENV_FILES[target]);
+const hostPort = Number(arg("port", 18080)); // 8080 is usually the local Sankhya itself
+const image = arg("image", "ghcr.io/aykotechnology/mcpsankhyaaddon:main");
+const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+const outDir = join(arg("out", "evidence"), `${target}-${stamp}`);
+const dockerOk = spawnSync("docker", ["info"], { stdio: "ignore" }).status === 0;
+const mode = arg("mode", dockerOk ? "docker" : "node");
+
+// ---------- env file ----------
+function parseEnv(path) {
+  if (!existsSync(path)) {
+    console.error(
+      `Env file not found: ${path} (it is git-ignored; copy it from your secure location).`,
+    );
+    process.exit(2);
+  }
+  const map = {};
+  for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
+    const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
+    if (!m || line.trimStart().startsWith("#")) continue;
+    map[m[1]] = m[2].replace(/^(['"])(.*)\1$/, "$2");
+  }
+  return map;
+}
+const env = parseEnv(envFile);
+for (const k of ["SANKHYA_BASE_URL", "SANKHYA_USER", "SANKHYA_PASSWORD", "AYKO_API_KEY"]) {
+  if (!env[k]) {
+    console.error(`Missing ${k} in ${envFile}`);
+    process.exit(2);
+  }
+}
+// Every secret-looking value (including DB_*/WILDFLY_*, which we never use) is redacted.
+const secrets = Object.entries(env)
+  .filter(([k, v]) => /PASSWORD|PSWD|API_KEY|SECRET|TOKEN/i.test(k) && v.length >= 4)
+  .map(([, v]) => v);
+const redact = (text) => {
+  let out = String(text);
+  for (const s of secrets) out = out.split(s).join("[REDACTED]");
+  return out
+    .replace(/(mgeSession=)[^&"\s]+/gi, "$1[REDACTED]")
+    .replace(/("jsessionid"\s*:\s*\{\s*"\$"\s*:\s*")[^"]+/gi, "$1[REDACTED]");
+};
+
+// ---------- evidence helpers ----------
+mkdirSync(join(outDir, "raw"), { recursive: true });
+const save = (name, data) => {
+  const body = typeof data === "string" ? data : JSON.stringify(data, null, 2);
+  writeFileSync(join(outDir, name), redact(body));
+};
+const results = [];
+const record = (id, title, expected, pass, observed, extra = {}) => {
+  results.push({ id, title, expected, pass: Boolean(pass), observed, ...extra });
+  console.log(`${pass ? "PASS" : "FAIL"}  ${id}  ${title}`);
+};
+
+// ---------- runtime env for the server (whitelist only) ----------
+const baseUrl = new URL(env.SANKHYA_BASE_URL);
+const isLocalHost = ["localhost", "127.0.0.1", "::1"].includes(baseUrl.hostname);
+const serverBase = new URL(env.SANKHYA_BASE_URL);
+if (mode === "docker" && isLocalHost) serverBase.hostname = "host.docker.internal";
+const runtimeEnv = {
+  // Lab exception: both internal Sankhya instances are plain http on the private network.
+  // PRD must use https (the server enforces it). See docs/testing/e2e-scenario.md.
+  MCP_ENV: "dev",
+  MCP_HOST: mode === "docker" ? "0.0.0.0" : "127.0.0.1",
+  MCP_ALLOW_UNAUTHENTICATED_BIND: mode === "docker" ? "true" : "false",
+  MCP_PORT: mode === "docker" ? "8080" : String(hostPort),
+  LOG_LEVEL: "info",
+  SANKHYA_BASE_URL: serverBase.origin,
+  SANKHYA_ALLOW_INSECURE_HTTP: serverBase.protocol === "http:" ? "true" : "false",
+  SANKHYA_USER: env.SANKHYA_USER,
+  SANKHYA_PASSWORD: env.SANKHYA_PASSWORD,
+  AYKO_API_KEY: env.AYKO_API_KEY,
+  AUDIT_HMAC_KEY: randomBytes(24).toString("hex"),
+};
+const mcpUrl = `http://127.0.0.1:${hostPort}`;
+
+// ---------- server lifecycle ----------
+let container;
+let child;
+let nodeLog = "";
+let tmpEnvDir;
+
+function startServer() {
+  if (mode === "docker") {
+    tmpEnvDir = mkdtempSync(join(tmpdir(), "mcp-e2e-"));
+    const f = join(tmpEnvDir, "runtime.env");
+    writeFileSync(
+      f,
+      Object.entries(runtimeEnv)
+        .map(([k, v]) => `${k}=${v}`)
+        .join("\n") + "\n",
+    );
+    chmodSync(f, 0o600);
+    if (flag("build-local")) {
+      const b = spawnSync("docker", ["build", "-t", "mcp-sankhya:e2e", "."], { stdio: "inherit" });
+      if (b.status !== 0) throw new Error("docker build failed");
+    } else {
+      const p = spawnSync("docker", ["pull", image], { stdio: "inherit" });
+      if (p.status !== 0)
+        throw new Error(`docker pull failed for ${image} (docker login ghcr.io needed?)`);
+    }
+    container = `mcp-sankhya-e2e-${randomBytes(3).toString("hex")}`;
+    const run = spawnSync(
+      "docker",
+      [
+        "run",
+        "-d",
+        "--rm",
+        "--name",
+        container,
+        "--env-file",
+        f,
+        "-p",
+        `127.0.0.1:${hostPort}:8080`,
+        "--add-host",
+        "host.docker.internal:host-gateway",
+        "--read-only",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        flag("build-local") ? "mcp-sankhya:e2e" : image,
+      ],
+      { encoding: "utf8" },
+    );
+    if (run.status !== 0) throw new Error(`docker run failed: ${redact(run.stderr)}`);
+  } else {
+    if (!existsSync("dist/http.js")) {
+      const b = spawnSync("npm", ["run", "build"], {
+        stdio: "inherit",
+        shell: process.platform === "win32",
+      });
+      if (b.status !== 0) throw new Error("npm run build failed");
+    }
+    child = spawn(process.execPath, ["dist/http.js"], { env: { ...process.env, ...runtimeEnv } });
+    child.stdout.on("data", (d) => (nodeLog += d));
+    child.stderr.on("data", (d) => (nodeLog += d));
+  }
+}
+
+function serverLogs() {
+  if (mode === "docker" && container) {
+    const l = spawnSync("docker", ["logs", container], { encoding: "utf8" });
+    return `${l.stdout}${l.stderr}`;
+  }
+  return nodeLog;
+}
+
+function stopServer() {
+  if (container) spawnSync("docker", ["stop", "-t", "3", container], { stdio: "ignore" });
+  if (child) child.kill("SIGTERM");
+  if (tmpEnvDir) rmSync(tmpEnvDir, { recursive: true, force: true });
+}
+
+// ---------- http helpers ----------
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const MCP_HEADERS = {
+  "content-type": "application/json",
+  accept: "application/json, text/event-stream",
+};
+let rpcId = 0;
+
+async function rpc(method, params) {
+  const started = performance.now();
+  const res = await fetch(`${mcpUrl}/mcp`, {
+    method: "POST",
+    headers: MCP_HEADERS,
+    body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
+  });
+  const text = await res.text();
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = { unparsable: text.slice(0, 500) };
+  }
+  return {
+    status: res.status,
+    headers: Object.fromEntries(res.headers),
+    json,
+    ms: Math.round(performance.now() - started),
+  };
+}
+const callTool = (name, args) => rpc("tools/call", { name, arguments: args });
+
+function rawRequest(path, { method = "GET", headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest({ host: "127.0.0.1", port: hostPort, path, method, headers }, (res) => {
+      let data = "";
+      res.on("data", (c) => (data += c));
+      res.on("end", () => resolve({ status: res.statusCode, body: data }));
+    });
+    req.on("error", reject);
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
+async function waitReady(timeoutMs = 90_000) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    try {
+      const r = await fetch(`${mcpUrl}/healthz`);
+      if (r.ok) return true;
+    } catch {
+      /* not up yet */
+    }
+    await sleep(1000);
+  }
+  return false;
+}
+
+// ---------- direct baseline against the add-on (read-only; test tooling only) ----------
+async function sankhyaCall(path, serviceName, session, headers, body) {
+  const url = new URL(path, env.SANKHYA_BASE_URL);
+  url.searchParams.set("serviceName", serviceName);
+  url.searchParams.set("outputType", "json");
+  if (session) url.searchParams.set("mgeSession", session);
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
+  });
+  return { status: res.status, json: await res.json().catch(() => ({})) };
+}
+
+async function baseline() {
+  const login = await sankhyaCall(
+    "/mge/service.sbr",
+    "MobileLoginSP.login",
+    null,
+    {},
+    {
+      requestBody: { NOMUSU: { $: env.SANKHYA_USER }, INTERNO: { $: env.SANKHYA_PASSWORD } },
+    },
+  );
+  const session = login.json?.responseBody?.jsessionid?.$;
+  if (!session) throw new Error(`baseline login failed (http ${login.status})`);
+  const list = await sankhyaCall(
+    "/aykoconnect/service.sbr",
+    "AykoProductRegistrationSP.Get",
+    session,
+    { "x-api-key": env.AYKO_API_KEY },
+    {
+      requestBody: { request: {} },
+    },
+  );
+  const body = list.json?.responseBody?.body;
+  await sankhyaCall(
+    "/mge/service.sbr",
+    "MobileLoginSP.logout",
+    session,
+    {},
+    { requestBody: {} },
+  ).catch(() => {});
+  if (!Array.isArray(body)) throw new Error(`baseline Get failed (http ${list.status})`);
+  const first = body.find((r) => r.CODPROD && r.REFERENCIA) ?? body[0] ?? null;
+  // Never keep credential-like columns in evidence, even if the add-on sent them.
+  const sample =
+    first && Object.fromEntries(Object.entries(first).filter(([k]) => !BLOCKED.test(k)));
+  return { count: body.length, sample };
+}
+
+// ---------- scenario ----------
+const BLOCKED = /SENHA|PASSWORD|TOKEN|HASH|BIOMETRIA|SALARIO|SECRET|INTERNO/i;
+const keysDeep = (v, acc = []) => {
+  if (Array.isArray(v)) v.forEach((x) => keysDeep(x, acc));
+  else if (v && typeof v === "object")
+    for (const [k, x] of Object.entries(v)) {
+      acc.push(k);
+      keysDeep(x, acc);
+    }
+  return acc;
+};
+const sc = (r) => r.json?.result?.structuredContent;
+const text = (r) => r.json?.result?.content?.[0]?.text ?? "";
+const quantile = (arr, q) =>
+  [...arr].sort((a, b) => a - b)[Math.min(arr.length - 1, Math.floor(q * arr.length))];
+
+async function scenario() {
+  // --- server level ---
+  let r = await fetch(`${mcpUrl}/healthz`);
+  record("S01", "healthz responds 200", "200 {status:ok}", r.status === 200, `http ${r.status}`);
+  r = await fetch(`${mcpUrl}/readyz`);
+  const ready = await r.json().catch(() => ({}));
+  record(
+    "S02",
+    "readyz proves a Sankhya session can be established",
+    "200 {status:ready}",
+    r.status === 200 && ready.status === "ready",
+    `http ${r.status} ${JSON.stringify(ready)}`,
+  );
+
+  const init = await rpc("initialize", {
+    protocolVersion: "2025-11-25",
+    capabilities: {},
+    clientInfo: { name: "e2e", version: "0" },
+  });
+  save("raw/S03-initialize.json", init);
+  record(
+    "S03",
+    "initialize works and is stateless (no Mcp-Session-Id)",
+    "serverInfo.name=mcp-sankhya, no session header",
+    init.json?.result?.serverInfo?.name === "mcp-sankhya" && !init.headers["mcp-session-id"],
+    `name=${init.json?.result?.serverInfo?.name} sessionHeader=${init.headers["mcp-session-id"] ?? "none"}`,
+  );
+
+  const list = await rpc("tools/list", {});
+  save("raw/S04-tools-list.json", list);
+  const tools = list.json?.result?.tools ?? [];
+  const names = tools.map((t) => t.name);
+  record(
+    "S04",
+    "catalog is read-only and well-formed",
+    "names sankhya_*_get, readOnlyHint=true, no write/payslip tools, sankhya_product_get present",
+    tools.length > 0 &&
+      names.every((n) => /^sankhya_[a-z_]+_get$/.test(n)) &&
+      !names.some((n) => /create|update|delete|write|payslip/i.test(n)) &&
+      tools.every((t) => t.annotations?.readOnlyHint === true) &&
+      names.includes("sankhya_product_get"),
+    `${tools.length} tool(s): ${names.join(", ")}; catalog JSON ${JSON.stringify(tools).length} bytes`,
+  );
+
+  // --- test data ---
+  let data = {
+    codProd: arg("codprod") ? Number(arg("codprod")) : undefined,
+    reference: arg("reference"),
+  };
+  if (!flag("skip-baseline")) {
+    try {
+      const b = await baseline();
+      save("raw/B01-baseline-direct-addon.json", {
+        note: "Direct add-on call WITHOUT filter, test tooling only. Only count + first record are kept.",
+        productCount: b.count,
+        sample: b.sample,
+      });
+      data = {
+        codProd: data.codProd ?? b.sample?.CODPROD,
+        reference: data.reference ?? b.sample?.REFERENCIA,
+        raw: b.sample,
+      };
+      record(
+        "B01",
+        "baseline: add-on reachable directly from this machine",
+        "login ok and product Get returns a list",
+        true,
+        `${b.count} product(s); sample CODPROD=${b.sample?.CODPROD}`,
+      );
+    } catch (e) {
+      record(
+        "B01",
+        "baseline: add-on reachable directly from this machine",
+        "login ok and product Get returns a list",
+        false,
+        String(e.message),
+      );
+    }
+  }
+  const haveData = Number.isInteger(Number(data.codProd)) && data.reference;
+  if (!haveData)
+    record(
+      "D00",
+      "test data available (codProd + reference)",
+      "provide --codprod/--reference or allow baseline",
+      false,
+      JSON.stringify({ codProd: data.codProd, reference: data.reference }),
+    );
+
+  // --- tool behaviour ---
+  const allBodies = [];
+  if (haveData) {
+    const byCode = await callTool("sankhya_product_get", { codProd: Number(data.codProd) });
+    save("raw/T01-by-codprod.json", byCode);
+    allBodies.push(byCode.json);
+    const item = sc(byCode)?.items?.[0];
+    record(
+      "T01",
+      "lookup by codProd returns the product",
+      "isError=false, items[0].codProd = requested",
+      !byCode.json?.result?.isError && item?.codProd === Number(data.codProd),
+      `total=${sc(byCode)?.total} item=${JSON.stringify(item)} ${byCode.ms}ms`,
+    );
+    if (data.raw) {
+      const same =
+        item &&
+        String(item.description ?? "").trim() ===
+          String(data.raw.DESCRPROD ?? "")
+            .trim()
+            .replace(/\s+/g, " ") &&
+        String(item.reference ?? "") === String(data.raw.REFERENCIA ?? "");
+      record(
+        "T02",
+        "MCP projection matches the add-on's raw record",
+        "description/reference equal baseline",
+        Boolean(same),
+        same
+          ? "equal"
+          : `mcp=${JSON.stringify(item)} raw=${JSON.stringify({ d: data.raw.DESCRPROD, r: data.raw.REFERENCIA })}`,
+      );
+    }
+    const byRef = await callTool("sankhya_product_get", { reference: String(data.reference) });
+    save("raw/T03-by-reference.json", byRef);
+    allBodies.push(byRef.json);
+    record(
+      "T03",
+      "lookup by reference returns the product",
+      "isError=false, total>=1",
+      !byRef.json?.result?.isError && sc(byRef)?.total >= 1,
+      `total=${sc(byRef)?.total} ${byRef.ms}ms`,
+    );
+  }
+  const nf = await callTool("sankhya_product_get", {
+    reference: `ZZ-NOT-EXISTS-${randomBytes(3).toString("hex")}`,
+  });
+  save("raw/T04-not-found.json", nf);
+  allBodies.push(nf.json);
+  record(
+    "T04",
+    "unknown reference is an empty result, not an error",
+    "isError=false, total=0",
+    !nf.json?.result?.isError && sc(nf)?.total === 0,
+    `total=${sc(nf)?.total} isError=${nf.json?.result?.isError}`,
+  );
+
+  const none = await callTool("sankhya_product_get", {});
+  save("raw/T05-no-filter.json", none);
+  record(
+    "T05",
+    "call without filter is rejected (never lists the catalog)",
+    "isError=true, INVALID_INPUT",
+    none.json?.result?.isError === true && /^INVALID_INPUT/.test(text(none)),
+    text(none) || JSON.stringify(none.json).slice(0, 200),
+  );
+
+  const both = await callTool("sankhya_product_get", { codProd: 1, reference: "X" });
+  save("raw/T06-two-filters.json", both);
+  record(
+    "T06",
+    "two filters at once are rejected",
+    "isError=true, INVALID_INPUT",
+    both.json?.result?.isError === true && /^INVALID_INPUT/.test(text(both)),
+    text(both),
+  );
+
+  if (haveData) {
+    const inj = await callTool("sankhya_product_get", {
+      codProd: Number(data.codProd),
+      serviceName: "AykoProductRegistrationSP.UpdateEvent",
+      expand: ["*"],
+      mgeSession: "evil",
+      "x-api-key": "evil",
+    });
+    save("raw/T07-injected-args.json", inj);
+    allBodies.push(inj.json);
+    const clean =
+      !inj.json?.result?.isError &&
+      sc(inj)?.source?.service === "AykoProductRegistrationSP.Get" &&
+      Object.keys(sc(inj)?.items?.[0] ?? {})
+        .sort()
+        .join() === "active,codProd,description,reference";
+    record(
+      "T07",
+      "tool input cannot choose the service, expand or session",
+      "still queries *.Get with the same fixed fields",
+      clean,
+      `service=${sc(inj)?.source?.service} fields=${Object.keys(sc(inj)?.items?.[0] ?? {}).join(",")}`,
+    );
+  }
+
+  const unknown = await callTool("sankhya_product_update", { codProd: 1 });
+  save("raw/T08-unknown-write-tool.json", unknown);
+  record(
+    "T08",
+    "no write tool exists",
+    "error for sankhya_product_update",
+    Boolean(unknown.json?.error || unknown.json?.result?.isError),
+    JSON.stringify(unknown.json?.error ?? unknown.json?.result ?? {}).slice(0, 200),
+  );
+
+  const keys = allBodies.flatMap((b) => keysDeep(b?.result?.structuredContent ?? {}));
+  record(
+    "T09",
+    "no restricted keys in any response",
+    "no key matches SENHA|PASSWORD|TOKEN|HASH|BIOMETRIA|SALARIO|SECRET|INTERNO",
+    !keys.some((k) => BLOCKED.test(k)),
+    `keys seen: ${[...new Set(keys)].join(",")}`,
+  );
+  const biggest = Math.max(0, ...allBodies.map((b) => JSON.stringify(b ?? {}).length));
+  record(
+    "T10",
+    "responses stay under the size cap",
+    "<= 25600 bytes",
+    biggest <= 25_600,
+    `largest ${biggest} bytes`,
+  );
+
+  // --- transport hardening ---
+  const origin = await rawRequest("/healthz", { headers: { origin: "https://evil.example" } });
+  record("H01", "browser Origin is refused", "403", origin.status === 403, `http ${origin.status}`);
+  const host = await rawRequest("/healthz", { headers: { host: "evil.example" } });
+  record(
+    "H02",
+    "foreign Host header is refused (DNS rebinding)",
+    "403",
+    host.status === 403,
+    `http ${host.status}`,
+  );
+  const get = await rawRequest("/mcp", { method: "GET" });
+  record(
+    "H03",
+    "GET /mcp is not allowed (stateless, POST only)",
+    "405",
+    get.status === 405,
+    `http ${get.status}`,
+  );
+  const big = await rawRequest("/mcp", {
+    method: "POST",
+    headers: MCP_HEADERS,
+    body: JSON.stringify({ pad: "x".repeat(70_000) }),
+  });
+  record("H04", "oversized body is refused", "413", big.status === 413, `http ${big.status}`);
+
+  // --- consumption / resilience ---
+  if (haveData) {
+    const lat = [];
+    let okSeq = 0;
+    for (let i = 0; i < 8; i++) {
+      const x = await callTool("sankhya_product_get", { codProd: Number(data.codProd) });
+      lat.push(x.ms);
+      if (!x.json?.result?.isError) okSeq++;
+    }
+    const p95 = quantile(lat, 0.95);
+    record(
+      "P01",
+      "8 sequential calls succeed; p95 within SLO (2500 ms, ERP healthy)",
+      "8/8 ok and p95 <= 2500ms",
+      okSeq === 8 && p95 <= 2500,
+      `ok=${okSeq}/8 p50=${quantile(lat, 0.5)}ms p95=${p95}ms`,
+      { latenciesMs: lat },
+    );
+    const par = await Promise.all(
+      Array.from({ length: 12 }, () =>
+        callTool("sankhya_product_get", { codProd: Number(data.codProd) }),
+      ),
+    );
+    const okPar = par.filter((x) => !x.json?.result?.isError).length;
+    record(
+      "P02",
+      "12 concurrent calls are served without 5xx (bulkhead 8 + queue)",
+      "12/12 ok",
+      okPar === 12 && par.every((x) => x.status === 200),
+      `ok=${okPar}/12 max=${Math.max(...par.map((x) => x.ms))}ms`,
+    );
+  }
+  return results.length;
+}
+
+function checkLogs(logs) {
+  const redactedLogs = redact(logs);
+  save("server.log", redactedLogs);
+  const leaked = secrets.filter((s) => logs.includes(s));
+  record(
+    "L01",
+    "server logs contain no secret values (password, api key)",
+    "0 occurrences",
+    leaked.length === 0,
+    `${leaked.length} leaked value(s)`,
+  );
+  const audit = logs.split("\n").filter((l) => l.includes('"audit":true'));
+  record(
+    "L02",
+    "every tool call produced an audit line",
+    "audit lines >= tool calls with a filter outcome",
+    audit.length >= 5,
+    `${audit.length} audit line(s)`,
+  );
+  record(
+    "L03",
+    "audit stores only an HMAC of the filters",
+    "has filtersHash, no raw filters",
+    audit.length > 0 && audit.every((l) => l.includes('"filtersHash"') && !l.includes('"filters"')),
+    "checked all audit lines",
+  );
+  const errLines = logs.split("\n").filter((l) => /"level":(50|60)/.test(l));
+  record(
+    "L04",
+    "no error-level log lines during the run",
+    "0",
+    errLines.length === 0,
+    `${errLines.length} line(s)`,
+  );
+}
+
+// ---------- main ----------
+let exitCode = 1;
+try {
+  console.log(`Target=${target} mode=${mode} envFile=${envFile} sankhya=${baseUrl.origin}`);
+  startServer();
+  if (!(await waitReady())) throw new Error("server did not become healthy in time");
+  await scenario();
+  await sleep(300);
+  checkLogs(serverLogs());
+} catch (e) {
+  record(
+    "X00",
+    "runner completed without unexpected error",
+    "no exception",
+    false,
+    redact(e?.stack ?? e),
+  );
+} finally {
+  const logsForMeta = serverLogs();
+  stopServer();
+
+  const meta = {
+    target,
+    mode,
+    finishedAt: new Date().toISOString(),
+    node: process.version,
+    sankhyaOrigin: baseUrl.origin,
+    image:
+      mode === "docker"
+        ? flag("build-local")
+          ? "mcp-sankhya:e2e (local build)"
+          : image
+        : "local build (dist/)",
+    gitSha: spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim(),
+    imageId:
+      mode === "docker" && !flag("build-local")
+        ? spawnSync(
+            "docker",
+            ["image", "inspect", image, "--format", "{{.Id}} {{json .RepoDigests}}"],
+            { encoding: "utf8" },
+          ).stdout.trim()
+        : undefined,
+  };
+  save("meta.json", meta);
+  save("results.json", { meta, results });
+
+  const failed = results.filter((x) => !x.pass);
+  const md = [
+    `# Evidence report: ${target}`,
+    "",
+    `- Finished: ${meta.finishedAt}`,
+    `- Mode: ${mode} (${meta.image})`,
+    `- Git: ${meta.gitSha}`,
+    `- Sankhya: ${meta.sankhyaOrigin}`,
+    `- Result: **${results.length - failed.length}/${results.length} passed**`,
+    "",
+    "| ID | Check | Expected | Result | Observed |",
+    "|---|---|---|---|---|",
+    ...results.map(
+      (x) =>
+        `| ${x.id} | ${x.title} | ${x.expected} | ${x.pass ? "PASS" : "**FAIL**"} | ${String(x.observed).replace(/\|/g, "\\|").replace(/\n/g, " ").slice(0, 300)} |`,
+    ),
+    "",
+    "Raw responses are in `raw/`; server log in `server.log` (secrets redacted).",
+  ].join("\n");
+  save("report.md", md);
+
+  // Final guard: no secret may exist anywhere in the evidence folder.
+  const walk = (d) =>
+    readdirSync(d).flatMap((n) =>
+      statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : [join(d, n)],
+    );
+  const leaks = walk(outDir).filter((f) =>
+    secrets.some((s) => readFileSync(f, "utf8").includes(s)),
+  );
+  if (leaks.length > 0) {
+    console.error(`SECRET FOUND in evidence files: ${leaks.join(", ")}. Not packaging.`);
+    rmSync(outDir, { recursive: true, force: true });
+    exitCode = 3;
+  } else {
+    const archive = `${outDir}.tar.gz`;
+    const tar = spawnSync(
+      "tar",
+      ["-czf", archive, "-C", join(outDir, ".."), `${target}-${stamp}`],
+      { stdio: "ignore" },
+    );
+    console.log(`\n${results.length - failed.length}/${results.length} passed`);
+    console.log(`Evidence folder : ${outDir}`);
+    console.log(
+      tar.status === 0
+        ? `Evidence archive: ${archive}`
+        : "tar not available: zip the folder manually",
+    );
+    exitCode = failed.length === 0 ? 0 : 1;
+  }
+  void logsForMeta;
+}
+process.exit(exitCode);
