@@ -80,6 +80,69 @@ create table audit_log (
 alter table users add column disabled_reason text check (disabled_reason in ('entra', 'admin'));
 `,
   },
+  {
+    id: "003_admin_ui_sessions",
+    sql: `
+-- Management UI (phase 1B). Only SHA-256 of the cookie values is stored, never the values.
+create table admin_login_states (
+  state_hash text primary key,
+  nonce      text not null,
+  verifier   text not null,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+
+create table admin_sessions (
+  id_hash      text primary key,
+  subject      text not null,
+  oid          text,
+  upn          text not null,
+  display_name text,
+  csrf         text not null,
+  created_at   timestamptz not null default now(),
+  last_seen_at timestamptz not null default now(),
+  expires_at   timestamptz not null
+);
+create index admin_sessions_expires_idx on admin_sessions (expires_at);
+`,
+  },
+  {
+    id: "004_admin_ui_roles",
+    sql: `
+-- Roles of the management UI: 'admin' (manage profiles/users) and 'user' (own tokens only).
+-- user_id links the session to the MCP user (a synced Entra account) when there is one.
+alter table admin_sessions add column role text not null default 'admin' check (role in ('admin', 'user'));
+alter table admin_sessions add column user_id uuid references users (id) on delete cascade;
+`,
+  },
+  {
+    id: "005_profile_change_requests",
+    sql: `
+-- Second-person approval (ADR-0008): a profile change that releases more sensitive data waits here
+-- until a DIFFERENT administrator approves it. base_hash ties the request to the profile it was
+-- written against, so a stale request cannot overwrite a newer edit.
+create table profile_change_requests (
+  id                uuid primary key default gen_random_uuid(),
+  profile_name      text not null check (profile_name ~ '^[a-z0-9][a-z0-9-]{1,62}$'),
+  description       text not null default '',
+  tools             jsonb not null,
+  base_hash         text not null,
+  reasons           jsonb not null,
+  requested_by      text not null,
+  requested_subject text not null,
+  requested_at      timestamptz not null default now(),
+  status            text not null default 'pending'
+                      check (status in ('pending', 'approved', 'rejected', 'cancelled')),
+  decided_by        text,
+  decided_subject   text,
+  decided_at        timestamptz,
+  note              text
+);
+create unique index profile_change_requests_one_pending
+  on profile_change_requests (profile_name) where status = 'pending';
+create index profile_change_requests_status_idx on profile_change_requests (status, requested_at);
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<string[]> {

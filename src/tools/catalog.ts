@@ -16,6 +16,8 @@ export interface ToolEntry {
   /** Output columns the tool can return; a profile may only pick among these. */
   columns: readonly string[];
   maxRecords: number;
+  /** Child collections (e.g. contacts, items) and their columns: the only keys a child mask may use. */
+  children: Readonly<Record<string, readonly string[]>>;
   /** Zod object of the tool input, for tests and the evaluation dataset checks. */
   inputSchema: z.ZodObject<z.ZodRawShape>;
   /** ERP columns read by the projection (see ToolDefinition.sources). */
@@ -27,6 +29,18 @@ export interface ToolEntry {
   register(server: McpServer, deps: ToolDeps, grants: Grants): void;
 }
 
+/** Child columns of every array-of-object field of a tool's item schema (nullable or not). */
+function childColumns(item: z.ZodRawShape): Record<string, readonly string[]> {
+  const out: Record<string, readonly string[]> = {};
+  for (const [field, schema] of Object.entries(item)) {
+    const inner = schema instanceof z.ZodNullable ? (schema.unwrap() as z.ZodType) : schema;
+    if (inner instanceof z.ZodArray && inner.element instanceof z.ZodObject) {
+      out[field] = Object.keys(inner.element.shape);
+    }
+  }
+  return out;
+}
+
 function entry<S extends z.ZodRawShape, I extends z.ZodRawShape>(
   def: ToolDefinition<S, I>,
 ): ToolEntry {
@@ -34,6 +48,7 @@ function entry<S extends z.ZodRawShape, I extends z.ZodRawShape>(
     name: def.name,
     columns: Object.keys(def.item),
     maxRecords: def.maxRecords,
+    children: childColumns(def.item),
     inputSchema: z.object(def.input),
     sources: def.sources,
     optionalSources: def.optionalSources ?? [],
@@ -55,6 +70,17 @@ export const TOOLS: readonly ToolEntry[] = [
   entry(opportunityGet),
   entry(sellerGet),
 ];
+
+/** What AdminService needs besides the columns: child columns for masks and each tool's own cap. */
+export function adminCatalogOptions(): {
+  children: ReadonlyMap<string, Readonly<Record<string, readonly string[]>>>;
+  caps: ReadonlyMap<string, number>;
+} {
+  return {
+    children: new Map(TOOLS.map((t) => [t.name, t.children])),
+    caps: new Map(TOOLS.map((t) => [t.name, t.maxRecords])),
+  };
+}
 
 export function toolCatalog(): Map<string, readonly string[]> {
   return new Map(TOOLS.map((t) => [t.name, t.columns]));

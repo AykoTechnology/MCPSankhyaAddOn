@@ -35,3 +35,10 @@ os testes de contrato e o conjunto de evals.
 ## Language standard
 
 English is the development standard: code, identifiers, tool names (`sankhya_<domain>_get`), tool descriptions, input/output field names, error codes, scopes, config keys, logs, tests and commit messages. ERP domain codes keep their Sankhya names (`codParc`, `nunota`). The blueprint prose in `docs/` stays pt-BR until translated.
+
+## Management UI (`src/admin/ui/**`)
+Separate process from `/mcp`, server-rendered, no inline script or style (the CSP forbids both), every
+dynamic value through `esc()`, every state-changing route behind a session, a same-origin `Origin` and
+the per-session CSRF token. `scripts/dev-oidc.mjs` signs anybody in with no password: development and
+tests only, loopback only, never deployed. Changes here need the admin UI security tests updated.
+Keep `Referrer-Policy: same-origin`: under `no-referrer` browsers send `Origin: null` on form POSTs and every state-changing click is refused. Check header or form changes in a real browser, not only with the test client.

@@ -22,7 +22,7 @@ export interface ProfileToolRow {
   max_records: number | null;
 }
 
-const MASK_ORDER: Record<MaskKind, number> = { cpf: 1, email: 1, last4: 2, redact: 3 };
+export const MASK_ORDER: Record<MaskKind, number> = { cpf: 1, email: 1, last4: 2, redact: 3 };
 
 /**
  * Deny by default. Several profiles combine as: union of tools and fields; for the same field the

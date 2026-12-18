@@ -1,5 +1,6 @@
 import type { Db } from "../db/db.js";
-import { type Grants, type ProfileToolRow, mergeGrants } from "../policy/grants.js";
+import { type Grants, mergeGrants } from "../policy/grants.js";
+import { loadGrantRows } from "../policy/store.js";
 import { hashToken, looksLikeToken } from "./tokens.js";
 
 export interface Principal {
@@ -105,15 +106,7 @@ export class AuthService {
     const cached = this.policies.get(userId);
     if (cached) return cached;
     try {
-      const rows = await this.db.query<ProfileToolRow>(
-        `select pt.tool_name, pt.fields, pt.masks, pt.max_records
-           from profile_tools pt
-           join assignments a on a.profile_id = pt.profile_id
-          where (a.subject_type = 'user' and a.subject_id = $1)
-             or (a.subject_type = 'group' and a.subject_id in
-                  (select group_id from user_groups where user_id::text = $1))`,
-        [userId],
-      );
+      const rows = await loadGrantRows(this.db, userId);
       const grants = mergeGrants(rows, this.catalog);
       this.policies.set(userId, grants);
       this.lastGood.set(userId, grants);
