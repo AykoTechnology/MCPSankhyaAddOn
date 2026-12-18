@@ -24,7 +24,7 @@ Dockerfile ──docker build (máquina local)──┐   (opcional: GitHub Acti
 | Credenciais | Arquivos **locais e ignorados pelo Git** `.env.development` e `.env.quality` na raiz do repositório. Nunca são commitados, impressos ou incluídos nas evidências |
 | Docker | Docker Desktop/Engine rodando. **Padrão: build local** do `Dockerfile` (sem login em registry). Para usar a imagem do GHCR: `--image ghcr.io/aykotechnology/mcpsankhyaaddon:main` + `docker login ghcr.io` (PAT `read:packages`); se o pull falhar, cai no build local. Sem Docker: `--mode node` (Node ≥ 22.12, `npm ci` antes) |
 | Porta | O MCP publica em `127.0.0.1:18080` (a 8080 costuma ser o próprio Sankhya Dev). Mude com `--port` |
-| Dados | Pelo menos 1 produto cadastrado com `REFERENCIA`. O runner descobre um automaticamente (baseline) ou use `--codprod` e `--reference` |
+| Dados | Pelo menos 1 produto cadastrado. O runner descobre um automaticamente (baseline) ou use `--codprod` (lista) e `--reference`; a referência é opcional (muitos produtos não têm) |
 
 ### Observações de segurança do ambiente de teste
 
@@ -34,7 +34,8 @@ Dockerfile ──docker build (máquina local)──┐   (opcional: GitHub Acti
 - O runner repassa ao servidor apenas `SANKHYA_*` e `AYKO_API_KEY` (as variáveis `DB_*` e
   `WILDFLY_*` dos arquivos nunca são usadas nem entram no contêiner).
 - O contêiner roda `--read-only`, sem capabilities, sem privilégios novos e com a porta
-  publicada **somente em loopback** (a Fase 0 não tem autenticação de usuário).
+  publicada **somente em loopback**. O `/mcp` exige token: o runner gera um token de dev aleatório por
+  execução (`MCP_DEV_TOKEN`, só vale com `MCP_ENV=dev`) e o redige das evidências.
 - O baseline faz **uma** chamada direta `AykoProductRegistrationSP.Get` sem filtro, só
   na ferramenta de teste, para ter dados e comparar com a saída do MCP. O servidor MCP
   nunca faz isso.
@@ -99,7 +100,7 @@ Antes de empacotar, o runner **varre todos os arquivos** procurando qualquer val
 senha/chave/token do arquivo `.env` e **aborta sem gerar o pacote** se encontrar algum
 (exit code 3).
 
-## Critério de aceite da Fase 0
+## Critério de aceite (Fase 0, cumprido)
 
 - Todos os casos PASS em **Quality** (ambiente de aceite). Dev: repetir quando o ambiente voltar.
 - Colunas reais do produto confirmadas (T02 passando) e *fixture* anonimizada salva em

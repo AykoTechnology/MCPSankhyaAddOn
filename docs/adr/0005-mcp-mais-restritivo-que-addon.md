@@ -1,6 +1,6 @@
 # ADR-0005 — O MCP é mais restritivo que o add-on
 
-**Status:** Proposta · **Data:** 2026-12-17
+**Status:** Aceita (implementada) · **Data:** 2026-12-17
 
 ## Contexto
 O add-on aceita `Get` sem filtro (domínio inteiro), `expand:["*"]` com filtro e

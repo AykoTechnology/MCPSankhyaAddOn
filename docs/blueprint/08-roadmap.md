@@ -1,5 +1,12 @@
 # 08 – Roadmap
 
+> **Situação em 2026-12-18:** Fase 0 concluída (Quality e produção); Fase 1A e 1B na `main`
+> (falta validar o login real do Entra, rodar as evals com um modelo e o teste de carga); Fase 2 em
+> andamento (imagens, Kubernetes, pipeline, Secrets, alertas e papéis de banco prontos, mas **nunca
+> implantados**; Onda 2 e pentest não iniciados). Fases 3 e 4 não iniciadas. Detalhes e pendências em
+> [10](10-fase-0-status.md), [11](11-fase-1a-status.md), [12](12-fase-1b-status.md) e
+> [13](13-fase-2-status.md).
+
 Estimativas para 1 pessoa desenvolvedora dedicada + apoio pontual do time do add-on e
 de segurança. Cada fase termina com critérios de aceite verificáveis.
 
@@ -26,7 +33,8 @@ de usuário (somente local, `127.0.0.1`).
 > autenticação seguiu a ADR-0006: o MCP emite os tokens, vinculados ao usuário do Entra.
 
 - OAuth 2.1 Resource Server: PRM (RFC 9728), validação JWT, escopos; app
-  registration no IdP (Dev/UAT).
+  registration no IdP (Dev/UAT). *(Implementado como tokens do MCP + perfis; PRM e JWT do IdP no
+  `/mcp` não foram feitos.)*
 - *Framework* `defineTool` com projeção, mascaramento, sanitização, cache, limites.
 - Tools da Onda 1 (parceiro, contato, produto, serviço, grupo empresarial, contrato,
   oportunidade, vendedor).
@@ -39,10 +47,11 @@ segurança verde; p95 ≤ 2,5 s em teste de carga; acerto de tool ≥ 90%.
 
 ## Fase 2 — Produção + Onda 2 (2 semanas)
 
-- Deploy PRD com Key Vault, rede privada, WAF, imagem assinada.
+- Deploy PRD em Kubernetes interno com Secrets nativos, rede privada e imagem assinada (ADR-0009; a
+  borda pública/WAF não se aplica: não há exposição pública).
 - Tools `sankhya_invoice_get`, `sankhya_integration_event_get`, compostas
   (`sankhya_customer_overview`, `sankhya_contract_summary`).
-- Redis para rate limit/cache se houver > 1 réplica.
+- Redis (ou outro armazenamento compartilhado) para rate limit/cache se o limite por réplica deixar de bastar.
 - Pentest e checklist de go-live ([03](03-seguranca.md#checklist-de-go-live-de-segurança)).
 
 **Aceite**: go-live em PRD para um grupo piloto; 2 semanas sem incidente de

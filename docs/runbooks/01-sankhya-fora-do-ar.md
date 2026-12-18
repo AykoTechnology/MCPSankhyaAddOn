@@ -2,7 +2,8 @@
 
 **Sintoma:** as tools respondem `ERP_UNAVAILABLE`; o gauge `sankhya.circuit.state` fica em `2`
 (aberto); `/readyz` passa a falhar quando o login técnico no ERP não se completa (ele não olha o
-circuito, então use o gauge para saber se está aberto); alerta "ERP degradado" (breaker aberto > 2 min ou p95 > 5 s por 10 min).
+circuito, então use o gauge para saber se está aberto); alertas `SankhyaCircuitOpen` (circuito aberto por 2 min) e `SankhyaSlow` (p95 > 5 s por 10 min), em
+`deploy/observability/alerts.yaml`.
 
 **Como o servidor se protege sozinho:** 5 falhas consecutivas de infraestrutura abrem o circuito;
 com ele aberto a resposta é imediata (sem empilhar chamadas no ERP) e, após
@@ -15,8 +16,8 @@ com ele aberto a resposta é imediata (sem empilhar chamadas no ERP) e, após
    base do ERP (sem credenciais) mostra se há resposta.
 2. **É a credencial?** Procure nos logs `login` falhando ou o código `NAO_AUTORIZADO`. Se for isso,
    siga o [runbook 2](02-rotacao-de-credenciais.md), pois reiniciar não resolve.
-3. **É rede/TLS?** Erros de conexão ou certificado vindos do Azure para o ERP indicam VPN, firewall
-   ou certificado expirado.
+3. **É rede/TLS?** Erros de conexão ou certificado vindos do cluster para o ERP indicam rota de rede, `NetworkPolicy`
+   (CIDR do ERP no overlay), firewall ou certificado expirado.
 4. **É o próprio MCP?** `traces` com `sankhya.get` demorando indica ERP; spans curtos com
    `ERP_UNAVAILABLE` imediato indicam circuito aberto.
 

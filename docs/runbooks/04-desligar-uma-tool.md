@@ -25,4 +25,4 @@ runner E2E contra o Quality (`scripts/e2e/run.mjs`).
 
 ## Limite conhecido
 Não há feature flag em tempo real: a troca depende de reinício. Se isso for lento demais para a
-operação, o caminho é ler a lista do banco com o mesmo cache curto dos perfis (candidato à Fase 1B).
+operação, o caminho é ler a lista do banco com o mesmo cache curto dos perfis (candidato a uma fatia futura).

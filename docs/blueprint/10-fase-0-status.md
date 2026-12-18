@@ -1,6 +1,7 @@
 # 10 – Fase 0: status
 
-Atualizado em 2026-12-17.
+Atualizado em 2026-12-17. **Documento histórico da Fase 0** (a fase foi concluída; o CI principal hoje é
+`.github/workflows/image.yml`, ver [13](13-fase-2-status.md)).
 
 ## Entregue
 

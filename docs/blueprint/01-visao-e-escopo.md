@@ -29,7 +29,8 @@ escolher a ferramenta certa e gastar poucos tokens.
 - Tools de consulta sobre os 16 services `Get` do Ayko Connect (ver
   [catálogo](04-catalogo-de-tools.md)), entregues em ondas por sensibilidade.
 - Transporte **Streamable HTTP** (remoto, produção) e **stdio** (desenvolvimento local).
-- Autenticação OAuth 2.1 do usuário final e autorização por escopo/perfil.
+- Autenticação do usuário final por token pessoal emitido pelo MCP e ligado ao Entra ID, e autorização
+  por perfil (ADR-0006/0007), em vez do OAuth 2.1 com JWT do desenho original.
 - Sessão técnica Sankhya gerenciada pelo servidor (login, renovação, logout).
 - Limites de volume, cache curto, circuit breaker, rate limit.
 - Mascaramento de PII, *allowlist* de campos por tool, auditoria.

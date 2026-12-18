@@ -1,6 +1,6 @@
 # ADR-0003 — Servidor estritamente somente leitura
 
-**Status:** Proposta · **Data:** 2026-12-17
+**Status:** Aceita (implementada) · **Data:** 2026-12-17
 
 ## Contexto
 O add-on expõe `Get`, `CreateEvent`, `UpdateEvent` e `DeleteEvent` com a mesma

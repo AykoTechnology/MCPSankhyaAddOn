@@ -31,6 +31,13 @@ Cobertura mínima: 90% em `auth/`, `data/`, `sankhya/`; 80% no geral.
    `jsessionid` ou `x-api-key` (regex).
 8. **Cache**: resultado em perfil amplo não é servido a perfil restrito.
 
+> **Estado em 2026-12-18:** a suíte tem testes unitários e de segurança em `test/unit` e
+> `test/security` (incluindo papéis de banco, UI de gestão, manifests e pipeline) e o E2E contra o
+> ERP real em `scripts/e2e`. Itens do desenho que **não existem**: testes de carga (k6), SAST na CI e
+> a matriz "tool × escopo" (o equivalente é a matriz tool × perfil em `test/security`). O conjunto de
+> evals tem 41 casos (`evals/wave1.json`, meta de 90% em seleção de tool) e **ainda não foi executado
+> com um modelo**.
+
 ## Evals de uso por LLM
 
 - Conjunto inicial de 60–100 perguntas reais do segundo cérebro (anonimizadas), cada

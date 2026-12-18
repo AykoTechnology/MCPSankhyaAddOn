@@ -37,7 +37,10 @@ Aplicações LLM (2025) e LGPD (Lei 13.709/2018).
 > opaco emitido pelo MCP e vinculado ao usuário do Entra ID**, e o acesso (tools, campos,
 > máscaras, limites) vem de **perfis em PostgreSQL** editados por uma UI (Fase 1B). Onde esta
 > seção fala em JWT, `aud` e escopos, vale o modelo dos ADRs 0006–0008; a regra de nunca repassar
-> token ao Sankhya permanece. O desenho OAuth abaixo fica como evolução possível.
+> token ao Sankhya permanece. O desenho OAuth abaixo (inclusive o PRM, RFC 9728) **não está
+> implementado** e fica como evolução possível: o `/mcp` responde `401` com `WWW-Authenticate: Bearer
+> realm="mcp-sankhya"` e `403` quando o usuário não tem perfil. A parte de
+> **Escopos** abaixo é a intenção por domínio; no código o acesso é decidido pelo perfil.
 
 O servidor é um **OAuth 2.1 Resource Server**, conforme a especificação MCP:
 
@@ -77,8 +80,8 @@ token, para o modelo não "ver" ferramentas que não pode usar.
 
 - **Usuário técnico dedicado por ambiente** (ex.: `MCP_LEITURA`), criado no Sankhya
   com o mínimo de permissões e **sem** acesso a telas/ações de escrita.
-- Credenciais (`NOMUSU`, senha/`INTERNO`, `x-api-key`) somente no **Key Vault**,
-  lidas via Managed Identity na inicialização e recarregadas na rotação.
+- Credenciais (`NOMUSU`, senha/`INTERNO`, `x-api-key`) somente em **Secret nativo do Kubernetes**
+  (`mcp-secrets`), lido na partida do processo; a rotação reinicia os pods (runbook 02).
 - *Session manager*:
   - login via `MobileLoginSP.login` em `/mge/service.sbr`, com **single-flight**
     (uma única renovação concorrente);
@@ -134,20 +137,22 @@ manter conformidade:
 
 - Contêiner *distroless*, usuário não-root, sistema de arquivos somente leitura,
   sem *shell*.
-- Exposição apenas via gateway/WAF com TLS 1.2+; limite de corpo (ex.: 64 kB);
-  `Origin` validado; CORS fechado (apenas origens conhecidas, se houver cliente web).
-- Rede: *egress* somente para IdP (JWKS), Key Vault, coletor OTLP e Sankhya.
+- Sem exposição pública: só Services `ClusterIP` e `NetworkPolicy` com negação por padrão; limite de
+  corpo; `Host` e `Origin` validados; CORS fechado.
+- Rede: o `/mcp` sai só para o Sankhya, o banco e o coletor OTLP; a UI sai só para o banco e para o
+  Entra/Graph (sem rota até o ERP). O armazenamento dos Secrets exige etcd criptografado em repouso.
 - CI: SAST (CodeQL/Semgrep), SCA (`npm audit`/Dependabot), *secret scanning*,
   verificação de imagem (Trivy), SBOM (CycloneDX), assinatura (cosign) e *provenance*.
-- Revisão obrigatória (CODEOWNERS) para `src/sankhya/services.ts`,
-  `src/data/sanitize.ts`, `src/auth/**` e `config/tool-policy*.yaml`.
+- Revisão obrigatória (CODEOWNERS) para `src/sankhya/services.ts`, `src/data/sanitize.ts`,
+  `src/auth/**`, `src/policy/**`, `src/admin/**`, `src/db/**` e `src/entra/**` (a política de acesso vive
+  no PostgreSQL; `config/tool-policy.example.yaml` é histórico).
 - Pentest antes do go-live em PRD e a cada mudança de perfil de acesso.
 
 ## Checklist de go-live de segurança
 
 - [ ] Teste prova que nenhum `serviceName` fora da *allowlist* é chamável.
 - [ ] Usuário técnico Sankhya sem permissão de escrita (verificado no ERP).
-- [ ] Token com `aud` diferente é rejeitado; token sem escopo recebe 403.
+- [ ] Token desconhecido, expirado ou revogado recebe 401; usuário sem perfil recebe 403 (implementado e testado; falta repetir no ambiente de go-live).
 - [ ] Nenhum campo restrito aparece na suíte de segurança (incluindo `expand`).
 - [ ] Logs de uma execução completa revisados: sem PII crua, sem segredos.
 - [ ] Rate limit e orçamento por usuário ativos e alertando.

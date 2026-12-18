@@ -5,8 +5,10 @@ Guia para agentes de IA (Claude Code, Codex etc.) que trabalham neste repositór
 ## O que é
 
 Servidor MCP somente leitura sobre os services `Get` do add-on Ayko Connect
-(`AykoTechnology/SankhyaAddOn`). Estado atual: **blueprint** em `docs/`. Leia
-`README.md` e `docs/blueprint/` antes de propor código.
+(`AykoTechnology/SankhyaAddOn`). Estado atual: implementação das Fases 0, 1A, 1B e da base da Fase 2
+(ver os documentos de status 10 a 13 em `docs/blueprint/`); ainda não implantado em cluster. Leia `README.md` e `docs/blueprint/`
+antes de propor código. Os documentos 02, 03 e 05 são o desenho original: onde divergem do código,
+valem os ADRs 0006–0009 e os documentos de status.
 
 ## Regras que não podem ser quebradas
 
@@ -18,9 +20,9 @@ Servidor MCP somente leitura sobre os services `Get` do add-on Ayko Connect
 4. Nunca repassar o token do usuário ao Sankhya, nem retornar/logar `x-api-key`,
    `mgeSession`/`jsessionid`, senhas ou PII sem mascaramento.
 5. Segredos só via cofre (Secrets nativos do Kubernetes, `deploy/k8s/README.md`); nunca em código, `.env` versionado, testes ou docs.
-6. Mudanças em `src/auth/**`, `src/policy/**`, `src/admin/**`, `src/db/migrate.ts`,
-   `src/sankhya/services.ts`, `src/data/sanitize.ts` e `config/tool-policy*.yaml` exigem testes
-   de segurança atualizados.
+6. Mudanças em `src/auth/**`, `src/policy/**`, `src/admin/**`, `src/db/**`, `src/entra/**`,
+   `src/sankhya/services.ts` e `src/data/sanitize.ts` exigem testes de segurança atualizados. A política
+   de acesso vive no PostgreSQL (ADR-0007); `config/tool-policy.example.yaml` é só histórico.
 7. Tokens são emitidos pelo MCP (ADR-0006): só o SHA-256 é gravado; o texto do token aparece uma
    única vez e nunca vai para log, auditoria, teste ou doc. Perfis (ADR-0007) só escolhem entre
    colunas que a tool declara; a UI nunca amplia o que o código permite. `createMcpServer`
