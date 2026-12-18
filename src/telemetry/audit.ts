@@ -35,6 +35,27 @@ export function fileAuditSink(path: string): AuditSink {
   };
 }
 
+/** Reserved value of AUDIT_LOG_FILE: the audit stream goes to this process's stdout. */
+export const AUDIT_STDOUT = "stdout";
+
+/**
+ * One JSON line per call on stdout, for platforms that ship container output to write-once storage
+ * (a Kubernetes log pipeline). Lines are told apart from the application log by `"stream":"audit"`.
+ * Nothing is buffered by the process, so a restart loses no line that was already written.
+ */
+export function stdoutAuditSink(): AuditSink {
+  return {
+    write: (line) => void process.stdout.write(`${line}\n`),
+    close: () => Promise.resolve(),
+  };
+}
+
+/** The sink AUDIT_LOG_FILE asks for: a file path, the reserved `stdout`, or none. */
+export function auditSinkFor(target: string | undefined): AuditSink | undefined {
+  if (!target) return undefined;
+  return target === AUDIT_STDOUT ? stdoutAuditSink() : fileAuditSink(target);
+}
+
 /**
  * Audit trail. Filters are stored only as an HMAC so "who looked up CPF X" can be answered by
  * recomputing the HMAC, without keeping the CPF anywhere. With a sink the trail is a stream of its
@@ -65,7 +86,12 @@ export class Auditor {
 
   record(event: AuditEvent): void {
     const { filters, ...rest } = event;
-    const entry = { ts: new Date().toISOString(), ...rest, filtersHash: this.hashFilters(filters) };
+    const entry = {
+      stream: "audit",
+      ts: new Date().toISOString(),
+      ...rest,
+      filtersHash: this.hashFilters(filters),
+    };
     if (this.sink) {
       this.sink.write(JSON.stringify(entry));
       return;

@@ -38,7 +38,7 @@ Branch `claude/phase-2-deploy`. Decisão: ADR-0009.
 ## Próximas fatias
 1. Infraestrutura como código restante: PostgreSQL com acesso privado, uma conta de banco por processo
    (DDL só no Job de migração) e a criptografia em repouso do etcd, que é do cluster.
-3. Observabilidade: coletor OTLP, alertas e destino da auditoria que só aceita acréscimo.
+3. Coletor OTLP e o armazenamento write-once da auditoria (da plataforma), mais uma métrica de saúde do sync do Entra.
 4. Decidir se os metadados das tools saem do código que as executa (ADR-0009, Consequências).
 
 ## Sincronização do Entra na UI (feito)
@@ -89,3 +89,17 @@ arquivo legível por outros, versionado, com chave de outro processo, com placeh
 sem `sslmode` ou `AUDIT_HMAC_KEY` curta. **Pré-requisito do cluster, não verificável aqui:** criptografia
 em repouso dos `secrets` no etcd e auditoria de acesso. Sem a criptografia, os valores ficam em texto
 claro no etcd e nos backups; um Secret nativo só é base64.
+
+## Alertas e destino da auditoria (feito)
+- `deploy/observability/alerts.yaml`: 9 regras sobre as métricas reais. `test/unit/alerts.test.ts` deriva
+  os nomes Prometheus do código (`instruments.ts`) e recusa métrica, rótulo ou código de erro que não
+  exista, runbook ausente, agrupamento por identidade e o nível de "aberto" do circuito; seis mutações
+  foram pegas.
+- `AUDIT_LOG_FILE=stdout` (ConfigMap do `mcp`): a auditoria vira um stream próprio no stdout, marcado
+  `"stream":"audit"`. Os testes cobrem o formato, a ausência de valores de filtro, o hash com chave e
+  o arquivo append-only; a mutação "hash ignora os filtros" escapava e ganhou teste.
+- **Não verificado:** nenhuma regra foi carregada num Prometheus (a tradução OTel → Prometheus
+  `.` → `_`, `_total`, `_milliseconds` é a padrão, e pode diferir no pipeline de vocês); o envio do
+  stdout a um armazenamento write-once é do cluster; sem coletor OTLP não há métrica alguma, e é o que
+  `McpTelemetryMissing` avisa. A sincronização do Entra na UI não emite métrica: o painel `/ops` mostra
+  a última execução, mas não há alerta de "sync parada".

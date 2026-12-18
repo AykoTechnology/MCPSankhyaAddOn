@@ -1,0 +1,100 @@
+# Alert rules in Prometheus format (also loadable by Grafana, Mimir and Azure Managed Prometheus).
+# Metric names follow the OpenTelemetry -> Prometheus translation of the default OTLP ingestion:
+# dots become underscores, a counter gets `_total`, a unit gets a suffix (`ms` -> `_milliseconds`),
+# attributes become labels (`mcp.error_code` -> `mcp_error_code`). If your pipeline translates
+# differently, adjust the names here: test/unit/alerts.test.ts derives them from the code.
+#
+# Per-user and per-hour alerts (anomalous volume, out-of-hours use) are NOT here on purpose: the
+# metrics carry no user identity, so no label can leak one. They are answered from the audit
+# stream, where the actor is recorded (see docs/blueprint/06 and the audit runbook note below).
+groups:
+  - name: mcp-sankhya-erp
+    rules:
+      - alert: SankhyaCircuitOpen
+        expr: min_over_time(sankhya_circuit_state[2m]) >= 2
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: "The Sankhya circuit breaker has been open for more than 2 minutes."
+          description: "Every tool call fails fast with ERP_UNAVAILABLE until the ERP answers again."
+          runbook: docs/runbooks/01-sankhya-fora-do-ar.md
+
+      - alert: SankhyaSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(sankhya_request_duration_milliseconds_bucket[10m]))) > 5000
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "p95 of Get calls against the add-on is above 5 s for 10 minutes."
+          description: "Calls are slow but not failing yet; the concurrency limit may start to queue."
+          runbook: docs/runbooks/01-sankhya-fora-do-ar.md
+
+      - alert: SankhyaRejectedBurst
+        expr: sum(increase(mcp_tool_calls_total{mcp_error_code="ERP_REJECTED"}[5m])) >= 3
+        for: 0m
+        labels: { severity: page }
+        annotations:
+          summary: "The ERP or the add-on refused 3 or more calls in 5 minutes."
+          description: "A refused technical login or a rejected x-api-key looks like this. Check the server log for `sankhya login refused` before anything else, and do not retry in a loop: the technical user can be locked."
+          runbook: docs/runbooks/02-rotacao-de-credenciais.md
+
+      - alert: ToolErrorRateHigh
+        expr: |
+          sum(rate(mcp_tool_calls_total{mcp_outcome="error"}[10m]))
+            / clamp_min(sum(rate(mcp_tool_calls_total[10m])), 0.0001) > 0.2
+          and sum(increase(mcp_tool_calls_total[10m])) >= 20
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "More than 20% of tool calls fail, over at least 20 calls."
+          description: "Includes INVALID_INPUT from a misbehaving client as well as ERP errors; split by mcp_error_code."
+          runbook: docs/runbooks/01-sankhya-fora-do-ar.md
+
+  - name: mcp-sankhya-access
+    rules:
+      - alert: AuthFailureSpike
+        expr: sum(increase(mcp_auth_failures_total[5m])) > 30
+        for: 0m
+        labels: { severity: ticket }
+        annotations:
+          summary: "More than 30 rejected requests to /mcp in 5 minutes."
+          description: "A client with a wrong or revoked token, or somebody guessing. Split by mcp_auth_reason."
+          runbook: docs/runbooks/03-revogacao-de-acesso.md
+
+      - alert: RateLimitedBurst
+        expr: sum(increase(mcp_tool_calls_total{mcp_error_code="RATE_LIMITED"}[10m])) > 50
+        for: 0m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Callers hit the per-user limits more than 50 times in 10 minutes."
+          description: "A runaway agent loop or an abusive client. The audit stream names the actor; the metric does not."
+          runbook: docs/runbooks/03-revogacao-de-acesso.md
+
+  - name: mcp-sankhya-platform
+    rules:
+      # Needs kube-state-metrics. The telemetry exporter itself failing must not be silent.
+      - alert: McpNoReplicasAvailable
+        expr: kube_deployment_status_replicas_available{namespace="mcp-sankhya", deployment="mcp-sankhya"} < 1
+        for: 3m
+        labels: { severity: page }
+        annotations:
+          summary: "No replica of the MCP data plane is available."
+          description: "Clients get connection errors. Check the rollout and the readiness probe."
+          runbook: docs/runbooks/07-deploy-e-migracoes.md
+
+      - alert: AdminUiNoReplicasAvailable
+        expr: kube_deployment_status_replicas_available{namespace="mcp-sankhya", deployment="mcp-sankhya-admin"} < 1
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "The management UI (and the Entra directory sync) has no replica available."
+          description: "Users who left the directory stay enabled until the sync runs again."
+          runbook: docs/runbooks/07-deploy-e-migracoes.md
+
+      - alert: McpTelemetryMissing
+        expr: absent(sankhya_circuit_state)
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "The data plane sends no telemetry."
+          description: "Every other alert in this file is blind while this one fires. Check OTEL_EXPORTER_OTLP_ENDPOINT and the collector."
+          runbook: docs/runbooks/07-deploy-e-migracoes.md

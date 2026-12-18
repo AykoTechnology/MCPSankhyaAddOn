@@ -74,5 +74,13 @@ Escritos na Fase 1A, em [`docs/runbooks/`](../runbooks/README.md):
 - **O HMAC cobre só os filtros identificadores** (`codParc`, `document`, `numContrato`...), e não as
   opções da chamada (`includeContacts` etc.). Assim "quem consultou o CPF X" se responde recalculando
   o HMAC de `{"document":"X"}`, qualquer que fosse o resto da chamada.
-- **Pendente:** os alertas da tabela acima dependem do backend de observabilidade escolhido (regras
-  sobre estas métricas); `readyz` estendido com smoke por domínio fica para a Fase 2.
+- **Destino da auditoria:** `AUDIT_LOG_FILE=stdout` grava uma linha JSON por chamada no stdout, marcada
+  com `"stream":"audit"`, para o pipeline de logs do cluster enviar a um armazenamento write-once (no
+  Kubernetes a raiz é somente leitura, então não há arquivo). Retenção e imutabilidade são da
+  plataforma; o filtro do pipeline é `stream == "audit"`. O arquivo continua suportado.
+- **Alertas como código:** `deploy/observability/alerts.yaml` (formato Prometheus). Cobrem circuito
+  aberto, ERP lento, recusas do ERP/add-on (inclui login recusado), taxa de erro, pico de falhas de
+  autenticação, estouro de limites, ausência de réplicas e telemetria muda. Os alertas por usuário e
+  por horário (volume anômalo, uso fora do expediente) **não** existem como métrica, de propósito: as
+  métricas não carregam identidade. Respondem-se pela trilha de auditoria, que registra o `actor`.
+- **Pendente:** `readyz` estendido com smoke por domínio.

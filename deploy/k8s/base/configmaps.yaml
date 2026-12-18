@@ -10,6 +10,9 @@ data:
   MCP_HOST: 0.0.0.0
   MCP_PORT: "8080"
   MCP_AUTO_MIGRATE: "false"
+  # One JSON line per call on stdout, tagged "stream":"audit", for the cluster log pipeline to ship
+  # to write-once storage (see docs/blueprint/06). The root filesystem is read-only, so no file.
+  AUDIT_LOG_FILE: stdout
   # Names clients and probes use to reach the Service. Anything else is refused (DNS-rebinding guard).
   MCP_ALLOWED_HOSTS: mcp-sankhya.mcp-sankhya.svc.cluster.local,mcp-sankhya.mcp-sankhya.svc,mcp-sankhya
   SANKHYA_BASE_URL: https://REPLACE-erp.internal.example # https is required outside dev
