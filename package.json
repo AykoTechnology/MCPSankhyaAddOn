@@ -16,7 +16,9 @@
     "test:watch": "vitest",
     "dev:http": "tsx src/http.ts",
     "dev:stdio": "tsx src/stdio.ts",
-    "start": "node dist/http.js"
+    "start": "node dist/http.js",
+    "dev:admin": "tsx src/admin/ui/main.ts",
+    "start:admin": "node dist/admin/ui/main.js"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.6.3",
@@ -29,6 +31,7 @@
     "@opentelemetry/sdk-metrics": "3.2.0",
     "@opentelemetry/sdk-trace": "3.2.0",
     "cockatiel": "4.0.0",
+    "jose": "6.3.1",
     "pg": "8.23.1",
     "pino": "10.4.0",
     "undici": "8.14.1",

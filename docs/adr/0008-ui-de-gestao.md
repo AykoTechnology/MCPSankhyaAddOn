@@ -1,6 +1,6 @@
 # ADR-0008 — UI de gestão de perfis e tokens
 
-**Status:** Aceita, entrega na Fase 1B (2026-12-17)
+**Status:** Aceita; primeira fatia (login e base, somente leitura) entregue em 2026-12-18
 
 ## Decisão
 - Aplicação **separada** do plano de dados (`/mcp`): outro processo/porta, sem exposição pública
@@ -15,3 +15,28 @@
   a UI nunca exibe segredos nem o token após a criação.
 - Fase 1A entrega o núcleo sem UI (CLI administrativo e *seed*); a UI de leitura de uso e
   os painéis de métricas usam Grafana/Application Insights (OpenTelemetry).
+
+## Primeira fatia entregue (2026-12-18): login e base da UI
+Código em `src/admin/ui/` (processo próprio: `node dist/admin/ui/main.js`; sem credenciais do Sankhya).
+- **Login:** OIDC com código de autorização + PKCE e segredo do cliente. Discovery validado (o
+  `issuer` precisa coincidir e todos os endpoints ficam na origem do emissor); o `id_token` é
+  verificado (assinatura RS256, `iss`, `aud`, `exp`, `nonce`, e `tid` se configurado). Só o
+  `id_token` é usado; nenhum access token é guardado.
+- **Autenticar não é autorizar:** entra só quem estiver em `ADMIN_OIDS` ou num grupo de
+  `ADMIN_GROUP_IDS`. Negações e entradas ficam no `audit_log` (`ui.login`, `ui.login_denied`,
+  `ui.logout`).
+- **Sessão no banco** (migração `003`): só o SHA-256 do cookie é gravado; id novo a cada login;
+  ociosidade de 30 min e vida máxima de 8 h (configuráveis); `state` de uso único, preso ao
+  navegador por cookie (proteção contra *login CSRF*).
+- **Cookies:** `HttpOnly`, `SameSite=Lax` (não `Strict`: o retorno do IdP é uma navegação entre
+  sites e um cookie `Strict` não acompanharia o redirecionamento), `__Host-` e `Secure` quando a URL
+  pública é https. A defesa contra CSRF é o token por sessão **mais** a checagem de `Origin`.
+- **Cabeçalhos:** CSP sem `unsafe-inline` (sem script nem estilo inline), `frame-ancestors 'none'`,
+  `nosniff`, `no-store`, `Referrer-Policy: no-referrer`, HSTS em https. Todo valor dinâmico passa
+  por `esc()`.
+- **Escopo desta fatia:** visão geral, lista de usuários e lista de perfis, só leitura. A UI não
+  roda migrações: confere que foram aplicadas e não sobe sem elas.
+- **Efeito sobre o plano de dados:** mudanças feitas pela UI chegam ao `/mcp` pelo cache curto (até
+  15 s para tokens e o intervalo de cache da política), pois os processos são separados.
+- **Ainda não feito:** editor de perfis, atribuições, tokens (autoatendimento), aprovação de segunda
+  pessoa, histórico com antes/depois e reversão, papel `mcp-user`.

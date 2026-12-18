@@ -80,6 +80,32 @@ create table audit_log (
 alter table users add column disabled_reason text check (disabled_reason in ('entra', 'admin'));
 `,
   },
+  {
+    id: "003_admin_ui_sessions",
+    sql: `
+-- Management UI (phase 1B). Only SHA-256 of the cookie values is stored, never the values.
+create table admin_login_states (
+  state_hash text primary key,
+  nonce      text not null,
+  verifier   text not null,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+
+create table admin_sessions (
+  id_hash      text primary key,
+  subject      text not null,
+  oid          text,
+  upn          text not null,
+  display_name text,
+  csrf         text not null,
+  created_at   timestamptz not null default now(),
+  last_seen_at timestamptz not null default now(),
+  expires_at   timestamptz not null
+);
+create index admin_sessions_expires_idx on admin_sessions (expires_at);
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<string[]> {

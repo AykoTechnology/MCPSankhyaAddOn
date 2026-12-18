@@ -48,6 +48,43 @@ export class AdminService {
     );
   }
 
+  /** Lets the management UI record its own events (login, denied login) in the same trail. */
+  recordEvent(actor: string, action: string, target: string, detail: object = {}): Promise<void> {
+    return this.audit(actor, action, target, detail);
+  }
+
+  /** Read-only listings for the management UI. Capped: the UI is not a data export. */
+  listUsers(limit = 200): Promise<Record<string, unknown>[]> {
+    return this.db.query(
+      `select u.id, u.upn, u.display_name, u.status, u.disabled_reason, u.synced_at,
+              (select count(*)::int from user_groups g where g.user_id = u.id) as groups,
+              (select count(*)::int from tokens t
+                 where t.user_id = u.id and t.revoked_at is null and t.expires_at > now()) as active_tokens
+         from users u order by u.upn limit $1`,
+      [limit],
+    );
+  }
+
+  listProfiles(limit = 200): Promise<Record<string, unknown>[]> {
+    return this.db.query(
+      `select p.id, p.name, p.description, p.updated_by, p.updated_at,
+              (select count(*)::int from profile_tools t where t.profile_id = p.id) as tools,
+              (select count(*)::int from assignments a where a.profile_id = p.id) as assignments
+         from profiles p order by p.name limit $1`,
+      [limit],
+    );
+  }
+
+  async overview(): Promise<Record<string, number>> {
+    const [row] = await this.db.query<Record<string, number>>(
+      `select (select count(*)::int from users) as users,
+              (select count(*)::int from users where status = 'active') as active_users,
+              (select count(*)::int from profiles) as profiles,
+              (select count(*)::int from tokens where revoked_at is null and expires_at > now()) as active_tokens`,
+    );
+    return row ?? {};
+  }
+
   async upsertUser(input: UserInput, actor: string): Promise<string> {
     const rows = await this.db.query<{ id: string }>(
       `insert into users (tenant_id, entra_oid, upn, display_name, synced_at)

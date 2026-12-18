@@ -5,5 +5,6 @@ coverage/
 .env.*
 !config/.env.example
 !config/.env.production.example
+!config/.env.admin-ui.example
 *.log
 evidence/
