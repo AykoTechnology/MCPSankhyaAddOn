@@ -1,6 +1,6 @@
 # ADR-0002 — Streamable HTTP stateless
 
-**Status:** Proposta · **Data:** 2026-12-17
+**Status:** Aceita (implementada) · **Data:** 2026-12-17
 
 ## Contexto
 O segundo cérebro e outros clientes consomem o servidor remotamente. O transporte SSE

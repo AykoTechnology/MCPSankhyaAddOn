@@ -26,7 +26,7 @@ aceite a indisponibilidade curta e revise o `audit_log` e os acessos ao ERP no p
 
 ## Segredo do Entra (`ENTRA_CLIENT_SECRET`)
 Pertence ao processo da UI (imagem `admin`), não ao `/mcp`. Crie o novo segredo no registro do app,
-atualize o `admin-secrets` como acima, reinicie `deploy/mcp-sankhya-admin` e confira `entra-sync --dry-run`; só então apague o antigo.
+atualize o `admin-secrets` como acima, reinicie o Deployment `mcp-sankhya-admin` e confira `entra-sync --dry-run`; só então apague o antigo.
 
 ## Segredo de auditoria
 `AUDIT_HMAC_KEY` não se rotaciona de forma casual: trocá-la torna os hashes de filtro antigos

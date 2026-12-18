@@ -55,7 +55,7 @@ os testes de contrato precisam ser atualizados juntos.
   não existia, saiu da projeção. Exceção: as seis colunas de oportunidade que só a produção devolve
   (início/fim do contrato, origem, congelada, cancelamento, tipo) ficam como opcionais e saem `null`
   quando o add-on da instância não as envia. Cada tool declara `sources` (colunas do ERP que lê); os casos W01–W07 do runner
-  confirmam, no Quality, que todas existem. Não confirmadas até a primeira execução.
+  confirmam, no Quality e em produção, que todas existem.
 
 ## Onda 2 — financeiro e integração
 
@@ -153,4 +153,6 @@ documento, não ambos"), sem stack trace, SQL, nomes de tabela ou dados do ERP.
 
 ## Exemplo de política declarativa
 
-Ver [`config/tool-policy.example.yaml`](../../config/tool-policy.example.yaml).
+Exemplo histórico em [`config/tool-policy.example.yaml`](../../config/tool-policy.example.yaml): hoje a
+política (tools, campos, máscaras, limites) é cadastrada como perfis no PostgreSQL pela UI de gestão
+(ADR-0007/0008); o código só declara quais colunas cada tool pode oferecer.

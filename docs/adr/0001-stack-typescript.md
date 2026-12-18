@@ -1,6 +1,6 @@
 # ADR-0001 — Stack TypeScript + SDK MCP oficial
 
-**Status:** Proposta · **Data:** 2026-12-17
+**Status:** Aceita (implementada) · **Data:** 2026-12-17
 
 ## Contexto
 O add-on é Java (Sankhya Add-on Studio), mas o servidor MCP é um processo separado,

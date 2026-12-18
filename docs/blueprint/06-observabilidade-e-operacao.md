@@ -26,22 +26,21 @@ consultou o CPF X" (recalculando o HMAC) sem armazenar o CPF.
 ## Endpoints operacionais
 
 - `GET /healthz` — *liveness* (processo vivo).
-- `GET /readyz` — *readiness*: JWKS carregado, segredos lidos, sessão Sankhya
-  obtida (ou breaker fechado). Não expõe detalhes.
+- `GET /readyz` — *readiness*: consegue obter sessão no Sankhya (login). Não confere o banco nem
+  o circuito, e não expõe detalhes. Um `readyz` com *smoke* por domínio continua pendente.
 - Ambos fora do caminho `/mcp` e sem dados sensíveis; métricas via OTLP (não expor
   `/metrics` público).
 
 ## Deploy
 
-- **Pipeline** (Azure DevOps, alinhado ao add-on): `lint → typecheck → testes →
-  testes de contrato → evals (amostra) → SAST/SCA/segredos → build da imagem → SBOM
-  + assinatura → deploy dev → smoke → aprovação → uat → aprovação → prd`.
-- Branches: `dev`, `uat`, `main` → ambientes `Dev`, `Uat`, `Prd` (mesma convenção do
-  add-on).
-- Estratégia: *rolling* com `readyz`; *rollback* = reimplantar a imagem anterior
-  (imagens imutáveis, tag por *digest*).
-- Configuração por ambiente via variáveis + Key Vault; política de tools versionada
-  no repositório (mudança de política = PR revisado).
+- **Pipeline** (`.github/workflows/image.yml`; o `azure-pipelines.yml` é só verificação reserva):
+  verificação → build das duas imagens → varredura (Trivy) → publicação só de `main`/`v*` →
+  SBOM → assinatura por digest (cosign sem chave) → repasse dos digests. Não aplica nada no cluster
+  (ADR-0009; `docs/runbooks/07-deploy-e-migracoes.md`). SAST e varredura de segredos ainda não existem.
+- Estratégia: *rolling* com `readyz`; *rollback* = reimplantar o digest anterior (imagens
+  imutáveis, sem `latest`); migrações são um Job separado antes de cada release.
+- Configuração por ambiente via ConfigMap e Secrets nativos do Kubernetes; a política de tools vive
+  no PostgreSQL e é editada pela UI de gestão, com histórico e aprovação de segunda pessoa.
 - Compatibilidade com o add-on: o MCP registra no *startup* a versão mínima do
   add-on esperada e roda um *smoke* `Get` por domínio habilitado em `readyz`
   estendido (pós-deploy).

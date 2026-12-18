@@ -5,29 +5,33 @@ leitura**, os services `Get` do add-on **Ayko Connect**
 ([AykoTechnology/SankhyaAddOn](https://github.com/AykoTechnology/SankhyaAddOn)) para o
 **segundo cérebro** da Ayko e para outros clientes MCP autorizados.
 
-> Estado: **Fase 0 (fundação)** em andamento — esqueleto MCP, cliente Sankhya com
-> allowlist, gerenciador de sessão e a primeira tool (`sankhya_product_get`). Ainda **sem
-> autenticação de usuário** (Fase 1): só roda em loopback. Veja o [roadmap](docs/blueprint/08-roadmap.md).
+> Estado: **Fases 0, 1A, 1B e a base da Fase 2 estão na `main`**: 8 tools da Onda 1, tokens emitidos
+> pelo MCP e ligados ao Entra ID, perfis em PostgreSQL, UI de gestão, duas imagens (`mcp` e `admin`),
+> manifests do Kubernetes interno, pipeline de release, alertas e um login de banco por processo.
+> **Ainda não foi implantado em nenhum cluster**: o primeiro `docker build`, a aplicação dos manifests e
+> a validação com o Entra real dependem de ambiente de vocês. O que falta está em
+> [13 – Fase 2: status](docs/blueprint/13-fase-2-status.md). Roadmap completo: [08](docs/blueprint/08-roadmap.md).
 
 ## Em uma frase
 
-Um gateway MCP *stateless*, em TypeScript, que autentica o usuário via OAuth 2.1
-(IdP corporativo), autoriza cada tool por escopo, chama apenas uma *allowlist* de
-`<Service>.Get` do Ayko Connect com uma credencial técnica guardada em cofre, limita
+Um gateway MCP *stateless*, em TypeScript, que autentica o usuário com um **token pessoal emitido
+pelo próprio MCP e ligado à conta do Entra ID** (ADR-0006), autoriza cada tool e cada campo por
+**perfis em PostgreSQL** editados numa UI de gestão (ADR-0007/0008), chama apenas uma *allowlist* de
+`<Service>.Get` do Ayko Connect com uma credencial técnica guardada em Secret do Kubernetes, limita
 volume e campos, mascara dados pessoais e devolve resultados estruturados e auditados.
 
 ```text
 Segundo cérebro / cliente MCP
-   │  MCP 2025-11-25 · Streamable HTTP · Bearer (OAuth 2.1, audience = este servidor)
+   │  MCP 2025-11-25 · Streamable HTTP · Bearer (token mcp_… emitido pelo MCP)
    ▼
 MCP Sankhya Gateway (este projeto)
-   │  authz por escopo → validação → rate limit → cache → circuit breaker
-   │  allowlist de serviceName *.Get · mgeSession + x-api-key (cofre)
+   │  perfil do usuário → validação → rate limit → cache → circuit breaker
+   │  allowlist de serviceName *.Get · mgeSession + x-api-key (Secret do Kubernetes)
    ▼
 Sankhya OM / Ayko Connect  (/aykoconnect/service.sbr?serviceName=Ayko...SP.Get)
 ```
 
-## Desenvolvimento (Fase 0)
+## Desenvolvimento
 
 Padrão do projeto: **inglês** em código, tools, campos, erros, logs, testes e commits
 (ver [AGENTS.md](AGENTS.md)). Node.js ≥ 22.12.
@@ -35,19 +39,27 @@ Padrão do projeto: **inglês** em código, tools, campos, erros, logs, testes e
 ```bash
 npm ci
 cp config/.env.example .env.local   # preencha com o usuário técnico de LEITURA do Dev
+# gere um token de desenvolvimento e coloque em MCP_DEV_TOKEN (só vale com MCP_ENV=dev):
+#   node -e "console.log('mcp_'+require('crypto').randomBytes(32).toString('base64url'))"
 set -a; . ./.env.local; set +a
-npm run dev:http                    # http://127.0.0.1:8080/mcp  (healthz, readyz)
-npm run dev:stdio                   # transporte stdio, p/ MCP Inspector
-npm run typecheck && npm run lint && npm test
+npm run dev:http                    # http://127.0.0.1:8080/mcp  (healthz, readyz); banco embarcado (PGlite)
+npm run dev:stdio                   # transporte stdio (só dev), p/ MCP Inspector
+npm run dev:admin                   # UI de gestão (config/.env.admin-ui.example; login de teste: scripts/dev-oidc.mjs)
+npm run typecheck && npm run lint && npm run format && npm test
 ```
 
-Imagem de contêiner: `docker build -t mcp-sankhya .` (o GitHub Actions também publica em
-`ghcr.io/aykotechnology/mcpsankhyaaddon`, quando a cobrança do Actions estiver ativa). Execução E2E
-com evidências (constrói a imagem localmente):
-`node scripts/e2e/run.mjs --target quality` (ver [cenário](docs/testing/e2e-scenario.md)).
+Todas as chamadas a `/mcp` exigem `Authorization: Bearer <token>`. Em dev, o `MCP_DEV_TOKEN` cria um
+usuário local com todas as tools; fora de dev o token vem da UI (ou da CLI `node dist/cli/admin.js`).
+
+Imagens de contêiner (duas, ADR-0009): `docker build --target mcp -t mcp-sankhya .` e
+`docker build --target admin -t mcp-sankhya-admin .`. O workflow `.github/workflows/image.yml`
+publica em `ghcr.io/aykotechnology/mcpsankhyaaddon` quando a cobrança do Actions estiver ativa. Execução
+E2E com evidências (constrói a imagem localmente): `node scripts/e2e/run.mjs --target quality`
+(ver [cenário](docs/testing/e2e-scenario.md)); contra produção, ver
+[roteiro de produção](docs/testing/production-run.md). Implantação: [deploy/k8s](deploy/k8s/README.md).
 
 Teste manual com o MCP Inspector: `npx @modelcontextprotocol/inspector` e aponte para
-`http://127.0.0.1:8080/mcp` (Streamable HTTP).
+`http://127.0.0.1:8080/mcp` (Streamable HTTP, cabeçalho `Authorization: Bearer <MCP_DEV_TOKEN>`).
 
 ## Documentação
 
@@ -62,11 +74,18 @@ Teste manual com o MCP Inspector: `npx @modelcontextprotocol/inspector` e aponte
 | [07 – Qualidade e testes](docs/blueprint/07-qualidade-e-testes.md) | Pirâmide de testes, evals de LLM, testes de segurança, CI |
 | [08 – Roadmap](docs/blueprint/08-roadmap.md) | Fases, entregas e critérios de aceite |
 | [09 – Requisitos para o add-on](docs/blueprint/09-requisitos-para-o-addon.md) | Mudanças recomendadas no SankhyaAddOn |
-| [10 – Fase 0: status](docs/blueprint/10-fase-0-status.md) | O que foi entregue e o que falta para fechar a fase |
-| [Cenário E2E e evidências](docs/testing/e2e-scenario.md) | Teste contra o Sankhya real (Dev/Quality), imagem no GHCR e coleta de evidências |
+| [10 – Fase 0: status](docs/blueprint/10-fase-0-status.md) | Fundação: o que foi entregue e validado no Quality |
+| [11 – Fase 1A: status](docs/blueprint/11-fase-1a-status.md) | Tokens, perfis, 8 tools, proteções de uso, Entra, telemetria, evals |
+| [12 – Fase 1B: status](docs/blueprint/12-fase-1b-status.md) | UI de gestão: login, perfis, tokens, atribuições, aprovação, operação |
+| [13 – Fase 2: status](docs/blueprint/13-fase-2-status.md) | Imagens, Kubernetes, pipeline, Secrets, alertas, papéis de banco |
+| [Runbooks](docs/runbooks/README.md) | Operação: ERP fora, credenciais, revogação, kill switch, LGPD, add-on, deploy |
+| [Cenário E2E e evidências](docs/testing/e2e-scenario.md) | Teste contra o Sankhya real (Dev/Quality), imagem e coleta de evidências |
+| [Roteiro em produção](docs/testing/production-run.md) | Validação do contrato contra o ERP de produção, sem gravar dado de negócio |
+| [Avaliações com modelo](docs/testing/evals.md) | Conjunto de evals (`evals/wave1.json`) e como executá-lo |
 | [Prompt de execução E2E](prompts/e2e-evidence.md) | Prompt para Claude CLI / Antigravity executar o cenário localmente |
 | [ADRs](docs/adr/) | Decisões de arquitetura registradas |
-| [config/](config/) | Exemplos de política de tools e variáveis de ambiente |
+| [deploy/](deploy/k8s/README.md) | Kubernetes (`deploy/k8s`), banco (`deploy/db`), alertas (`deploy/observability`), compose de dev |
+| [config/](config/) | Exemplos de variáveis de ambiente (dev, UI, produção); `tool-policy.example.yaml` é histórico |
 
 ## Princípios inegociáveis
 
@@ -76,7 +95,7 @@ Teste manual com o MCP Inspector: `npx @modelcontextprotocol/inspector` e aponte
    filtro; toda tool exige ao menos um identificador.
 3. **Sem repasse de token.** O token do usuário nunca chega ao Sankhya; a credencial
    técnica nunca chega ao cliente.
-4. **Mínimo de dados.** Campos por tool em *allowlist*, PII mascarada, credenciais e
+4. **Mínimo de dados.** Campos por tool em *allowlist* (e por perfil), PII mascarada, credenciais e
    salário nunca retornam.
 5. **Tudo auditado.** Quem chamou, qual tool, com que filtros (com hash), quantos
    registros, quanto tempo.

@@ -1,6 +1,6 @@
 # ADR-0008 — UI de gestão de perfis e tokens
 
-**Status:** Aceita; primeira fatia (login e base, somente leitura) entregue em 2026-12-18
+**Status:** Aceita; implementada (cinco fatias entregues em 2026-12-18: login, editor de perfis, tokens, atribuições, aprovação/histórico/operação)
 
 ## Decisão
 - Aplicação **separada** do plano de dados (`/mcp`): outro processo/porta, sem exposição pública
@@ -13,8 +13,9 @@
 - Salvaguardas: aprovação de uma segunda pessoa para perfis que liberam dados de pessoas ou preços;
   desmascarar exige justificativa e base legal; CSRF/same-site, cabeçalhos de segurança, limite de taxa;
   a UI nunca exibe segredos nem o token após a criação.
-- Fase 1A entrega o núcleo sem UI (CLI administrativo e *seed*); a UI de leitura de uso e
-  os painéis de métricas usam Grafana/Application Insights (OpenTelemetry).
+- Fase 1A entregou o núcleo sem UI (CLI administrativo e *seed*); os painéis de métricas de uso
+  usam o backend de observabilidade da plataforma (OpenTelemetry e `deploy/observability/alerts.yaml`) e a UI traz só um painel de operação
+  somente leitura (`/ops`).
 
 ## Primeira fatia entregue (2026-12-18): login e base da UI
 Código em `src/admin/ui/` (processo próprio: `node dist/admin/ui/main.js`; sem credenciais do Sankhya).
@@ -32,14 +33,15 @@ Código em `src/admin/ui/` (processo próprio: `node dist/admin/ui/main.js`; sem
   sites e um cookie `Strict` não acompanharia o redirecionamento), `__Host-` e `Secure` quando a URL
   pública é https. A defesa contra CSRF é o token por sessão **mais** a checagem de `Origin`.
 - **Cabeçalhos:** CSP sem `unsafe-inline` (sem script nem estilo inline), `frame-ancestors 'none'`,
-  `nosniff`, `no-store`, `Referrer-Policy: no-referrer`, HSTS em https. Todo valor dinâmico passa
+  `nosniff`, `no-store`, `Referrer-Policy: same-origin` (com `no-referrer` o navegador envia `Origin: null` nos formulários e toda ação que altera estado seria recusada), HSTS em https. Todo valor dinâmico passa
   por `esc()`.
 - **Escopo desta fatia:** visão geral, lista de usuários e lista de perfis, só leitura. A UI não
   roda migrações: confere que foram aplicadas e não sobe sem elas.
 - **Efeito sobre o plano de dados:** mudanças feitas pela UI chegam ao `/mcp` pelo cache curto (até
   15 s para tokens e o intervalo de cache da política), pois os processos são separados.
-- **Ainda não feito:** editor de perfis, atribuições, tokens (autoatendimento), aprovação de segunda
-  pessoa, histórico com antes/depois e reversão, papel `mcp-user`.
+- **Feito nas fatias seguintes:** editor de perfis, atribuições, tokens (autoatendimento), aprovação
+  de segunda pessoa, histórico com antes/depois e papel de usuário comum. **Ainda não feito:** reversão
+  de uma versão anterior (é manual, a partir do histórico).
 
 ## Segunda fatia entregue (2026-12-18): editor de perfis e identidade AYKO
 - O editor monta o formulário a partir do catálogo de tools do código e salva por

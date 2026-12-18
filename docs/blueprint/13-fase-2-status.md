@@ -1,6 +1,6 @@
 # Fase 2 — status (deploy)
 
-Branch `claude/phase-2-deploy`. Decisão: ADR-0009.
+Branches `claude/phase-2-deploy`, `-observability` e `-database` (todas mergeadas na `main`). Decisão: ADR-0009.
 
 ## Fatia 1 — imagens e separação dos dois processos
 - **`Dockerfile` com dois alvos:** `mcp` (plano de dados, o padrão de um `docker build .`) e `admin`
@@ -38,8 +38,8 @@ Branch `claude/phase-2-deploy`. Decisão: ADR-0009.
 ## Próximas fatias
 1. Criptografia em repouso do etcd e da instância do banco (infraestrutura) e o acesso privado,
    TLS e backups do PostgreSQL.
-3. Coletor OTLP e o armazenamento write-once da auditoria (da plataforma), mais uma métrica de saúde do sync do Entra.
-4. Decidir se os metadados das tools saem do código que as executa (ADR-0009, Consequências).
+2. Coletor OTLP e o armazenamento write-once da auditoria (da plataforma), mais uma métrica de saúde do sync do Entra.
+3. Decidir se os metadados das tools saem do código que as executa (ADR-0009, Consequências).
 
 ## Sincronização do Entra na UI (feito)
 Movida para o processo da UI, com *lease* no banco para várias réplicas. O `/mcp` não lê `ENTRA_*`

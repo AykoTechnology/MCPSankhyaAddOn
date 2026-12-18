@@ -1,5 +1,17 @@
 # 05 – Resiliência e consumo
 
+> **Estado em 2026-12-18:** os valores abaixo são o desenho. O que está implementado e configurável
+> (`config/.env.example`): timeout de conexão 2 s e total 8 s; bulkhead global de 8 chamadas
+> (`SANKHYA_MAX_CONCURRENCY`); **4** chamadas simultâneas por usuário (`MCP_MAX_CONCURRENT_PER_USER`);
+> **60 chamadas/min e 5.000/dia por usuário** (`MCP_RATE_LIMIT_PER_MINUTE`, `MCP_DAILY_CALL_LIMIT`);
+> circuit breaker que abre com **5 falhas consecutivas** de infraestrutura e testa de novo após 30 s;
+> cooldown de 60 s depois de um login recusado (`SANKHYA_LOGIN_COOLDOWN_MS`); cache com *single-flight*
+> e TTL por tool (produto, serviço e grupo 600 s; vendedor 300 s; parceiro 120 s; contato, contrato e
+> oportunidade 60 s). **Não existem** limite por cliente, orçamento de registros/MB por dia nem limite
+> por hora para tools de pessoas (a Onda 3 não foi construída), e não há Redis: os contadores e o
+> cache são **por réplica**, então com N réplicas o limite efetivo é N vezes maior. Desligar uma tool é
+> `MCP_DISABLED_TOOLS` com reinício (runbook 04), não uma *feature flag* em tempo real.
+
 Dois "clientes" precisam ser protegidos: o **ERP** (WildFly + banco de produção,
 compartilhado com operação real) e a **janela de contexto do LLM** (cada token
 devolvido custa dinheiro, latência e qualidade de resposta).

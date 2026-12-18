@@ -1,3 +1,5 @@
+# HISTORICAL. The access policy now lives in PostgreSQL as profiles edited in the management UI
+# (ADR-0007/0008); the server does NOT read this file. Kept only as a reference for the shape of a policy.
 # Example declarative tool policy (contains NO secrets). English is the project standard.
 # Source of truth, reviewed via CODEOWNERS. Each tool's serviceName is resolved in
 # src/sankhya/services.ts (fixed table in code) - this file CANNOT add services.

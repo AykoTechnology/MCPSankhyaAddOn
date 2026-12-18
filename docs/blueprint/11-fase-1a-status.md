@@ -123,7 +123,7 @@ o filtro `phone` depende de o add-on casar por outro campo: validar com um núme
 | Sincronização com o Entra contra um tenant real (`entra-sync --dry-run`) | Registro do app no Entra (tenant, client id, segredo, GUIDs dos grupos) |
 | Re-rodar W01–W07 no Quality após as últimas correções (oportunidade) e `--opp 3056` | Execução na rede Ayko |
 | Executar as evals com um modelo e registrar o acerto (meta ≥ 90% seleção; 100% recusa/injeção/privacidade) | `prompts/evals-run.md` em agente local conectado ao MCP |
-| Exportar telemetria para um coletor real e montar os alertas | Backend de observabilidade (Grafana/App Insights) |
+| Exportar telemetria para um coletor real e carregar os alertas (`deploy/observability/alerts.yaml`, já escrito) | Backend de observabilidade da plataforma (coletor OTLP e Prometheus) |
 | Teste de carga (p95 ≤ 2,5 s com concorrência) | Execução no Quality |
 | Imagem no GHCR | Cobrança do GitHub Actions |
 | Usuário técnico somente leitura e chave de API dedicada; rotação das credenciais usadas até aqui | Time do ERP / add-on |
@@ -131,7 +131,7 @@ o filtro `phone` depende de o add-on casar por outro campo: validar com um núme
 | Dev nunca executado (ambiente fora do ar) | Dev disponível |
 
 ## Fase 1B
-UI de gestão (ADR-0008).
+UI de gestão (ADR-0008), entregue na `main`; ver [12](12-fase-1b-status.md).
 
 ## Validação em produção (2026-12-18)
 Execução somente leitura (`--target production`, ver `docs/testing/production-run.md`): **37/37**.
