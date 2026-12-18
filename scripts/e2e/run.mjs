@@ -303,6 +303,17 @@ async function waitReady(timeoutMs = 90_000) {
 }
 
 // ---------- direct baseline against the add-on (read-only; test tooling only) ----------
+/** Why the ERP refused a login: its status and (decoded) message. Never includes request data. */
+function loginReason(login) {
+  const raw = login.json?.statusMessage ?? login.json?.mensagem ?? "";
+  let msg = typeof raw === "string" ? raw : "";
+  if (/^[A-Za-z0-9+/]{8,}={0,2}$/.test(msg) && msg.length % 4 === 0) {
+    const d = Buffer.from(msg, "base64").toString("utf8");
+    if (!d.includes("\uFFFD") && !/[\u0000-\u0008\u000E-\u001F]/.test(d)) msg = d;
+  }
+  return `http ${login.status}, status=${String(login.json?.status ?? "?")}, message=${redact(msg).slice(0, 160) || "(none)"}`;
+}
+
 async function sankhyaCall(path, serviceName, session, headers, body) {
   const url = new URL(path, env.SANKHYA_BASE_URL);
   url.searchParams.set("serviceName", serviceName);
@@ -342,7 +353,7 @@ async function baseline() {
     },
   );
   const session = login.json?.responseBody?.jsessionid?.$;
-  if (!session) throw new Error(`baseline login failed (http ${login.status})`);
+  if (!session) throw new Error(`baseline login failed (${loginReason(login)})`);
   const list = await sankhyaCall(
     "/aykoconnect/service.sbr",
     "AykoProductRegistrationSP.Get",
@@ -400,7 +411,7 @@ async function directGetRows(serviceName, request) {
     { requestBody: { NOMUSU: { $: env.SANKHYA_USER }, INTERNO: { $: env.SANKHYA_PASSWORD } } },
   );
   const session = login.json?.responseBody?.jsessionid?.$;
-  if (!session) throw new Error(`direct login failed (http ${login.status})`);
+  if (!session) throw new Error(`direct login failed (${loginReason(login)})`);
   try {
     const r = await sankhyaCall(
       "/aykoconnect/service.sbr",
@@ -508,7 +519,7 @@ async function directProducts(codes) {
     { requestBody: { NOMUSU: { $: env.SANKHYA_USER }, INTERNO: { $: env.SANKHYA_PASSWORD } } },
   );
   const session = login.json?.responseBody?.jsessionid?.$;
-  if (!session) throw new Error(`direct login failed (http ${login.status})`);
+  if (!session) throw new Error(`direct login failed (${loginReason(login)})`);
   const out = [];
   try {
     for (const code of codes) {
