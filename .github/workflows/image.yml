@@ -44,7 +44,10 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci --ignore-scripts
       # helm is needed so test/unit/helm.test.ts renders the chart instead of skipping those tests.
+      # Pinned: the schema error text and the hook behaviour differ between Helm 3 and 4. 3.16.4 is the version
+      # the chart was exercised with; 4.3.3 also renders it (checked in CI), but upgrading is a deliberate change.
       - uses: azure/setup-helm@v4
+        with: { version: v3.16.4 }
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format

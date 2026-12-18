@@ -16,10 +16,44 @@ const index = (job: string, needle: string): number =>
   steps(job).findIndex((s) => JSON.stringify(s).includes(needle));
 
 describe("release pipeline", () => {
+  it("checks out with a SHA-256 client and keeps no credential: actions/checkout cannot fetch this repository", () => {
+    const deploy = readFileSync(".github/workflows/deploy.yml", "utf8");
+    const code = (t: string): string => t.replace(/^\s*#.*$/gm, ""); // the comment explains why it is gone
+    expect(code(raw)).not.toContain("actions/checkout");
+    expect(code(deploy)).not.toContain("actions/checkout");
+    const block = (text: string): string[] =>
+      [
+        ...text.matchAll(
+          /- name: Check out \(SHA-256 repository\)[\s\S]*?git checkout --quiet --detach refs\/remotes\/origin\/checkout\n/g,
+        ),
+      ].map((m) => m[0]);
+    const imageBlocks = block(raw);
+    expect(imageBlocks).toHaveLength(3); // verify, image and release
+    expect(block(deploy)).toHaveLength(1);
+    // One implementation, copied: any drift between the copies is a bug.
+    expect(new Set([...imageBlocks, ...block(deploy)]).size).toBe(1);
+    const one = imageBlocks[0]!;
+    expect(one).toContain("git init --quiet --object-format=sha256");
+    expect(one).toContain("GH_TOKEN: ${{ github.token }}");
+    expect(one).toContain("::add-mask::");
+    // The token is read from the environment of the fetch only: never argv, never .git/config.
+    expect(one).toContain("GIT_CONFIG_VALUE_0=");
+    expect(one).not.toMatch(/git config|remote add origin "https:\/\/[^"]*@|-c "?http\./);
+    expect(one).not.toContain("${{ secrets.");
+  });
+
   it("installs helm in the verify job, so the chart is rendered by the tests and not skipped", () => {
     const names = steps("verify").map((s) => String(s["uses"] ?? ""));
     expect(names.some((u) => u.startsWith("azure/setup-helm"))).toBe(true);
     expect(index("verify", "azure/setup-helm")).toBeLessThan(index("verify", "vitest"));
+    // One pinned Helm version everywhere: the error text and the hook behaviour differ between Helm 3 and 4.
+    const pinned = (text: string): string[] =>
+      [...text.matchAll(/azure\/setup-helm@v4\n\s+with: \{ version: (v[0-9.]+) \}/g)].map(
+        (m) => m[1]!,
+      );
+    const deploy = readFileSync(".github/workflows/deploy.yml", "utf8");
+    expect(pinned(raw)).toHaveLength(1);
+    expect(pinned(deploy)).toEqual(pinned(raw));
   });
 
   it("is read-only by default and never uses pull_request_target", () => {

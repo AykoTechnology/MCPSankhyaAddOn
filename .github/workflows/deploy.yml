@@ -93,7 +93,10 @@ jobs:
             --certificate-identity-regexp '^https://github.com/AykoTechnology/MCPSankhyaAddOn/' \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
 
+      # Pinned: the schema error text and the hook behaviour differ between Helm 3 and 4. 3.16.4 is the version
+      # the chart was exercised with; 4.3.3 also renders it (checked in CI), but upgrading is a deliberate change.
       - uses: azure/setup-helm@v4
+        with: { version: v3.16.4 }
       - uses: azure/setup-kubectl@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
