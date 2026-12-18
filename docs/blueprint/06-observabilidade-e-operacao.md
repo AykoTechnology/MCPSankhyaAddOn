@@ -46,12 +46,33 @@ consultou o CPF X" (recalculando o HMAC) sem armazenar o CPF.
   add-on esperada e roda um *smoke* `Get` por domínio habilitado em `readyz`
   estendido (pós-deploy).
 
-## Runbooks (a escrever na Fase 1)
+## Runbooks
+
+Escritos na Fase 1A, em [`docs/runbooks/`](../runbooks/README.md):
 
 1. Sankhya fora do ar / breaker aberto.
 2. Rotação da `x-api-key` e da senha do usuário técnico.
-3. Revogação de acesso de um cliente MCP (desabilitar `client_id` no IdP + *denylist*
-   local imediata).
-4. Desligar um domínio de tools (*feature flag*).
-5. Incidente de dados pessoais (LGPD art. 48): coleta de auditoria por `sub`/período.
+3. Revogação de acesso (token ou usuário; a verificação de token tem cache de até 15 s).
+4. Desligar uma tool (kill switch `MCP_DISABLED_TOOLS`, com reinício; sem feature flag em tempo real).
+5. Incidente de dados pessoais (LGPD art. 48): coleta de auditoria por `actor`/período.
 6. Atualização do catálogo após nova versão do add-on.
+
+## Como ficou implementado na Fase 1A
+
+- **Traces** (OpenTelemetry → OTLP/HTTP, ligado só com `OTEL_EXPORTER_OTLP_ENDPOINT`): spans
+  `mcp.tool.call` e `sankhya.get`. Atributos: ferramenta, resultado, código de erro, registros,
+  bytes, acerto de cache, serviço e id pseudônimo do usuário. **Nunca** filtros, conteúdo de
+  registros, tokens ou texto livre (há teste que verifica isso).
+- **Métricas:** `mcp.tool.calls`, `mcp.tool.duration`, `mcp.tool.records`, `mcp.tool.bytes`,
+  `mcp.cache.requests` (hit/miss), `sankhya.request.duration`, `mcp.auth.failures` (por motivo) e os
+  gauges `sankhya.circuit.state` (0 fechado, 1 meio-aberto, 2 aberto) e `mcp.cache.entries`. Não há
+  `/metrics` público.
+- **Auditoria como stream próprio:** com `AUDIT_LOG_FILE` o servidor grava JSON por linha
+  (append-only, modo 0600) com `ts`, `actor`, `tool`, `filtersHash`, `records`, `bytes`, `truncated`,
+  `cacheHit`, `outcome`, `errorCode`, `latencyMs` e `traceId`. Sem o arquivo, cai no log da aplicação.
+  Rotação, retenção e imutabilidade ficam com a plataforma.
+- **O HMAC cobre só os filtros identificadores** (`codParc`, `document`, `numContrato`...), e não as
+  opções da chamada (`includeContacts` etc.). Assim "quem consultou o CPF X" se responde recalculando
+  o HMAC de `{"document":"X"}`, qualquer que fosse o resto da chamada.
+- **Pendente:** os alertas da tabela acima dependem do backend de observabilidade escolhido (regras
+  sobre estas métricas); `readyz` estendido com smoke por domínio fica para a Fase 2.

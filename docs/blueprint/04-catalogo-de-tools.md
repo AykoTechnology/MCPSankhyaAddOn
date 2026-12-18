@@ -38,6 +38,23 @@ os testes de contrato precisam ser atualizados juntos.
 | `sankhya_opportunity_get` | `AykoOpportunityProfileSP.Get` | `idOpp` **ou** `sfOppId` | Inclui `items` | `sankhya.commercial.read` | 60 s |
 | `sankhya_seller_get` | `AykoSellerProfileSP.Get` | `codVend` **ou** `email` | Credenciais removidas (add-on + MCP) | `sankhya.commercial.read` | 300 s |
 
+### Implementação da Onda 1 (Fase 1A) — o que mudou em relação à tabela
+
+- **Escopos viraram perfis** (ADR-0006/0007): a coluna "Escopo" é a intenção; quem decide o acesso é
+  o perfil do usuário (tools + campos + máscaras + limites).
+- **Entradas reais:** `document` aceita CPF/CNPJ com ou sem pontuação (enviado só com dígitos);
+  `sankhya_service_get` usa `supplierReference` (enviado como `reference`);
+  `sankhya_contact_get` usa `phone` (enviado como `telefoneNumero`) e aceita `codParc` sozinho
+  ou com `codContato`; `sankhya_contract_get` tem `includeItems`, `includeOccurrences`
+  (as 20 mais recentes) e `includePrices` (só aparece com o campo `prices` concedido);
+  `sankhya_partner_get` tem `includeContacts` (máx. 10).
+- **Máscaras** por perfil: `cpf` (só valores de 11 dígitos; CNPJ de empresa não é mascarado),
+  `email`, `last4`, `redact`. Colunas de filhos usam `campo.coluna` (ex.: `contacts.email`).
+- **Colunas projetadas** vêm de documentação e logs do add-on (TGFPAR/TGFCTT, `AD_TGVOPP`,
+  campos mínimos do contrato, `AD_GRUPAR`, `SellerFieldRules`), **e foram confirmadas no Quality em 2026-12-18** (ver 11-fase-1a-status.md); onde a coluna
+  não existia, saiu da projeção. Cada tool declara `sources` (colunas do ERP que lê); os casos W01–W07 do runner
+  confirmam, no Quality, que todas existem. Não confirmadas até a primeira execução.
+
 ## Onda 2 — financeiro e integração
 
 | Tool | Service | Entrada | Regras | Escopo | Cache |
@@ -88,10 +105,10 @@ contrário, deixar o agente encadear tools simples.
 
 | Tipo | Nome / URI | Conteúdo |
 |---|---|---|
-| Resource | `sankhya://glossary` | Glossário: parceiro, `codParc`, `NUNOTA`, `TOP`, contrato, ocorrência… |
-| Resource | `sankhya://fields/{tool}` | Significado dos campos devolvidos pela tool (gerado do catálogo) |
-| Resource template | `sankhya://parceiro/{codParc}` | Mesmo conteúdo da tool, para clientes que anexam contexto por URI |
-| Prompt | `customer_360` | Roteiro: identificar parceiro → contatos → contratos → oportunidades, citando fontes |
+| Resource | `sankhya://glossary` | Glossário: entidades, chaves, convenções de resultado e orientação de uso. Sem dados de cliente; igual para todos. Implementado |
+| Resource | `sankhya://fields/{tool}` | Significado dos campos que a tool devolve **para o usuário** (só campos concedidos, com máscaras e limite); tool não concedida responde como inexistente. Implementado |
+| Resource template (adiado) | `sankhya://parceiro/{codParc}` | Mesmo conteúdo da tool, para clientes que anexam contexto por URI |
+| Prompt | `customer_360` | Roteiro: identificar parceiro → contatos → vendedor → contratos/oportunidades **que o usuário informar** (não há listagem por cliente), citando fontes. Só aparece para quem tem `sankhya_partner_get`; os passos usam apenas as tools do usuário. Argumentos validados (`codParc` ou `document`). Implementado |
 | Prompt | `integration_event_diagnosis` | Roteiro para explicar falha de um `eventId` à equipe |
 
 ## Formato de saída (exemplo)

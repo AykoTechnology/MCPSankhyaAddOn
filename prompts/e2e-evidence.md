@@ -42,7 +42,7 @@ somente a partir do que o usuário informar, não do arquivo `.env`).
 Com Docker (por padrão **constrói a imagem localmente** a partir do `Dockerfile`; não precisa de login no GHCR):
 
 ```bash
-node scripts/e2e/run.mjs --target quality --codprod 90,92,93,94,1682,4450,4451,4452,4453,4454,4455,4637
+node scripts/e2e/run.mjs --target quality --codprod 90,92,93,94,1682,4450,4451,4452,4453,4454,4455,4637 --contract 1844
 node scripts/e2e/run.mjs --target dev --codprod 90,92,93,94,1682,4450,4451,4452,4453,4454,4455,4637
 ```
 
@@ -51,6 +51,11 @@ Alternativas se necessário:
 - Imagem publicada no GitHub (quando o Actions estiver liberado): `--image ghcr.io/aykotechnology/mcpsankhyaaddon:main` (usa `docker pull`; se falhar, volta sozinho para o build local).
 - Sem Docker: acrescente `--mode node` (antes rode `npm ci`).
 - Porta ocupada: `--port 18090`.
+- Cobertura das tools da Onda 1 (casos W01–W07): cada flag é um código **existente** no ambiente.
+  `--codparc` (parceiro e contatos), `--service-code`, `--group`, `--contract`, `--opp`, `--vend`.
+  Sem a flag, o caso é marcado `skipped`. Um código de parceiro sai do campo `CODPARC` do contrato
+  1844. O runner só grava **nomes de colunas** do add-on, nunca valores, e acusa as colunas que a
+  tool lê e o add-on não devolve.
 - `--codprod` aceita lista separada por vírgula. Se algum código não existir no Dev, o B01 acusa o
   código ausente: repita o Dev **sem** `--codprod` (descoberta automática) ou com códigos do Dev.
 - Para fixar a referência do produto principal: `--reference <REF>`.

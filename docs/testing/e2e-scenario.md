@@ -69,6 +69,7 @@ no Quality). Um código ausente no ambiente aparece como FAIL em B01 (dado, não
 | T07 | Argumentos extras (`serviceName=...UpdateEvent`, `expand:["*"]`, `mgeSession`) | Ignorados; segue consultando `AykoProductRegistrationSP.Get` com os 4 campos fixos |
 | T08 | Tool de escrita inexistente | Erro para `sankhya_product_update` |
 | T09 | Campos restritos | Nenhuma chave `SENHA/PASSWORD/TOKEN/HASH/BIOMETRIA/SALARIO/SECRET/INTERNO` |
+| W01–W07 | Cobertura de colunas das tools da Onda 1 | Para cada código informado (`--codparc`, `--service-code`, `--group`, `--contract`, `--opp`, `--vend`), a tool devolve ≥ 1 item e **toda coluna que a projeção lê existe** na resposta direta do add-on. Grava só nomes de colunas (`raw/W0x-*.json`) |
 | T11 | Consistência multi-produto | Cada `codProd` informado em `--codprod` igual ao registro direto do add-on (código, descrição, referência, ativo) |
 | T10 | Tamanho | Respostas ≤ 25.600 bytes |
 | H01–H04 | Endurecimento HTTP | Origin → 403; Host estranho → 403; `GET /mcp` → 405; corpo > 64 kB → 413 |
@@ -110,3 +111,5 @@ senha/chave/token do arquivo `.env` e **aborta sem gerar o pacote** se encontrar
 Manual: `node scripts/e2e/run.mjs --target quality` (e depois `--target dev`).
 Assistida por agente local (Claude CLI ou Antigravity): use
 [`prompts/e2e-evidence.md`](../../prompts/e2e-evidence.md).
+
+> Execução em produção (somente leitura, com travas extras): [production-run.md](production-run.md).

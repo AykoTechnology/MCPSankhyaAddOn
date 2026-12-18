@@ -36,10 +36,25 @@ const arg = (name, fallback) => {
 const flag = (name) => argv.includes(`--${name}`);
 
 const target = arg("target");
-const ENV_FILES = { dev: ".env.development", quality: ".env.quality" };
+const ENV_FILES = {
+  dev: ".env.development",
+  quality: ".env.quality",
+  production: ".env.production",
+};
 if (!ENV_FILES[target]) {
   console.error(
-    "Usage: node scripts/e2e/run.mjs --target dev|quality [--env-file F] [--mode docker|node] [--image REF] [--build-local] [--port 18080] [--codprod N] [--reference R] [--skip-baseline] [--out DIR]",
+    "Usage: node scripts/e2e/run.mjs --target dev|quality|production [--confirm-production] [--env-file F] [--mode docker|node] [--image REF] [--build-local] [--port 18080] [--codprod N] [--reference R] [--skip-baseline] [--out DIR]",
+  );
+  process.exit(2);
+}
+// Production is read-only like the others, but it is the real ERP: it needs an explicit
+// confirmation and explicit product codes, never runs the unfiltered baseline, keeps no raw
+// responses in the evidence and uses a lighter load. See docs/testing/production-run.md.
+const production = target === "production";
+if (production && (!flag("confirm-production") || !String(arg("codprod", "")).trim())) {
+  console.error(
+    "Production run: pass --confirm-production and --codprod <known product codes>.\n" +
+      "It only issues read-only Get calls, never the unfiltered baseline, and stores no raw responses.",
   );
   process.exit(2);
 }
@@ -88,13 +103,19 @@ const redact = (text) => {
   let out = String(text);
   for (const s of secrets) out = out.split(s).join("[REDACTED]");
   return out
+    .replace(/mcp_[A-Za-z0-9_-]{20,}/g, "[REDACTED]")
     .replace(/(mgeSession=)[^&"\s]+/gi, "$1[REDACTED]")
     .replace(/("jsessionid"\s*:\s*\{\s*"\$"\s*:\s*")[^"]+/gi, "$1[REDACTED]");
 };
 
+// Lighter load on the real production ERP.
+const SEQ_CALLS = production ? 4 : 8;
+const PAR_CALLS = production ? 4 : 12;
+
 // ---------- evidence helpers ----------
 mkdirSync(join(outDir, "raw"), { recursive: true });
 const save = (name, data) => {
+  if (production && name.startsWith("raw/")) return; // no business data in production evidence
   const body = typeof data === "string" ? data : JSON.stringify(data, null, 2);
   writeFileSync(join(outDir, name), redact(body));
 };
@@ -109,12 +130,20 @@ const baseUrl = new URL(env.SANKHYA_BASE_URL);
 const isLocalHost = ["localhost", "127.0.0.1", "::1"].includes(baseUrl.hostname);
 const serverBase = new URL(env.SANKHYA_BASE_URL);
 if (mode === "docker" && isLocalHost) serverBase.hostname = "host.docker.internal";
+const devToken = `mcp_${randomBytes(32).toString("base64url")}`;
+secrets.push(devToken);
 const runtimeEnv = {
   // Lab exception: both internal Sankhya instances are plain http on the private network.
   // PRD must use https (the server enforces it). See docs/testing/e2e-scenario.md.
   MCP_ENV: "dev",
   MCP_HOST: mode === "docker" ? "0.0.0.0" : "127.0.0.1",
-  MCP_ALLOW_UNAUTHENTICATED_BIND: mode === "docker" ? "true" : "false",
+  // Phase 1: /mcp needs a bearer token. This one is random per run, dev-only, and never stored.
+  MCP_DEV_TOKEN: devToken,
+  // The runner is one user firing many calls: lift the per-user limits and disable the cache so
+  // latency/consistency cases measure the real ERP round trip, not a cache hit.
+  MCP_RATE_LIMIT_PER_MINUTE: "6000",
+  MCP_MAX_CONCURRENT_PER_USER: "32",
+  MCP_CACHE_MAX_ENTRIES: "0",
   MCP_PORT: mode === "docker" ? "8080" : String(hostPort),
   LOG_LEVEL: "info",
   SANKHYA_BASE_URL: serverBase.origin,
@@ -213,6 +242,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MCP_HEADERS = {
   "content-type": "application/json",
   accept: "application/json, text/event-stream",
+  authorization: `Bearer ${devToken}`,
 };
 let rpcId = 0;
 
@@ -359,6 +389,115 @@ async function baseline() {
   };
   return { count: body.length, sample, stats };
 }
+
+/** Direct add-on Get for any service (login, one call, logout). Returns the raw rows. */
+async function directGetRows(serviceName, request) {
+  const login = await sankhyaCall(
+    "/mge/service.sbr",
+    "MobileLoginSP.login",
+    null,
+    {},
+    { requestBody: { NOMUSU: { $: env.SANKHYA_USER }, INTERNO: { $: env.SANKHYA_PASSWORD } } },
+  );
+  const session = login.json?.responseBody?.jsessionid?.$;
+  if (!session) throw new Error(`direct login failed (http ${login.status})`);
+  try {
+    const r = await sankhyaCall(
+      "/aykoconnect/service.sbr",
+      serviceName,
+      session,
+      { "x-api-key": env.AYKO_API_KEY },
+      { requestBody: { request } },
+    );
+    const body = r.json?.responseBody?.body;
+    if (!Array.isArray(body)) throw new Error(`direct ${serviceName} failed (http ${r.status})`);
+    return body;
+  } finally {
+    await sankhyaCall(
+      "/mge/service.sbr",
+      "MobileLoginSP.logout",
+      session,
+      {},
+      { requestBody: {} },
+    ).catch(() => {});
+  }
+}
+
+/** Column NAMES only (top level, and "child.COLUMN" for child collections): never values. */
+function columnNames(rows) {
+  const names = new Set();
+  for (const row of rows) {
+    for (const [k, v] of Object.entries(row)) {
+      if (Array.isArray(v) && v.some((x) => x && typeof x === "object")) {
+        for (const child of v) {
+          if (child && typeof child === "object")
+            for (const ck of Object.keys(child)) names.add(`${k}.${ck}`);
+        }
+      } else names.add(k);
+    }
+  }
+  return [...names].sort();
+}
+
+/** Wave-1 tools: [id, cli flag, tool, add-on service, request(code), tool args(code)] */
+const WAVE1 = [
+  [
+    "W01",
+    "codparc",
+    "sankhya_partner_get",
+    "AykoPartnerProfileSP.Get",
+    (c) => ({ codParc: c }),
+    (c) => ({ codParc: c, includeContacts: true }),
+  ],
+  [
+    "W02",
+    "contact-codparc",
+    "sankhya_contact_get",
+    "AykoContactProfileSP.Get",
+    (c) => ({ codParc: c }),
+    (c) => ({ codParc: c }),
+  ],
+  [
+    "W03",
+    "service-code",
+    "sankhya_service_get",
+    "AykoServiceRegistrationSP.Get",
+    (c) => ({ codProd: c }),
+    (c) => ({ codProd: c }),
+  ],
+  [
+    "W04",
+    "group",
+    "sankhya_business_group_get",
+    "AykoBusinessGroupProfileSP.Get",
+    (c) => ({ codGrupoEmpresarial: c }),
+    (c) => ({ codGrupoEmpresarial: c }),
+  ],
+  [
+    "W05",
+    "contract",
+    "sankhya_contract_get",
+    "AykoContractRegistrationSP.Get",
+    (c) => ({ numContrato: c }),
+    (c) => ({ numContrato: c, includeItems: true, includeOccurrences: true, includePrices: true }),
+  ],
+  [
+    "W06",
+    "opp",
+    "sankhya_opportunity_get",
+    "AykoOpportunityProfileSP.Get",
+    (c) => ({ idOpp: c }),
+    (c) => ({ idOpp: c }),
+  ],
+  [
+    "W07",
+    "vend",
+    "sankhya_seller_get",
+    "AykoSellerProfileSP.Get",
+    (c) => ({ codVend: c }),
+    (c) => ({ codVend: c }),
+  ],
+];
 
 async function directProducts(codes) {
   const login = await sankhyaCall(
@@ -643,6 +782,61 @@ async function scenario() {
       bad.length === 0 ? `all ${rows.length} equal` : `mismatch: ${bad.join(",")} (see raw/T11)`,
     );
   }
+
+  // --- Wave-1 tools: column coverage against the real add-on (names only, no values) ---
+  let catalog;
+  try {
+    const { pathToFileURL } = await import("node:url");
+    catalog = (await import(pathToFileURL(join(process.cwd(), "dist/tools/catalog.js")).href))
+      .TOOLS;
+  } catch {
+    catalog = undefined;
+  }
+  for (const [id, cliFlag, tool, service, toRequest, toArgs] of WAVE1) {
+    const code = Number(arg(cliFlag, cliFlag === "contact-codparc" ? arg("codparc", "") : ""));
+    if (!Number.isInteger(code) || code <= 0 || !catalog) {
+      record(id, `${tool}: column coverage`, "provide --" + cliFlag, true, "skipped");
+      continue;
+    }
+    const entry = catalog.find((t) => t.name === tool);
+    try {
+      const rows = await directGetRows(service, toRequest(code));
+      const present = columnNames(rows).filter((c) => !BLOCKED.test(c));
+      const have = new Set(present);
+      const missing = entry.sources.filter((c) => !have.has(c));
+      const r = await callTool(tool, toArgs(code));
+      allBodies.push(r.json);
+      const ok = !r.json?.result?.isError && (sc(r)?.items?.length ?? 0) >= 1;
+      save(`raw/${id}-${tool}.json`, {
+        code,
+        rows: rows.length,
+        addonColumns: present,
+        projectedSources: entry.sources,
+        missingSources: missing,
+        mcp: r.json?.result,
+        ms: r.ms,
+      });
+      record(
+        id,
+        `${tool}: returns data and every projected column exists in the add-on response`,
+        "ok, >=1 item, no missing source column",
+        ok && missing.length === 0,
+        ok
+          ? missing.length === 0
+            ? `${sc(r).items.length} item(s), ${present.length} add-on columns, all sources present`
+            : `missing columns: ${missing.join(", ")}`
+          : `error/empty: ${text(r).slice(0, 120)}`,
+      );
+    } catch (e) {
+      record(
+        id,
+        `${tool}: column coverage`,
+        "ok",
+        false,
+        `failed: ${e instanceof Error ? e.message : "error"}`,
+      );
+    }
+  }
   const nf = await callTool("sankhya_product_get", {
     reference: `ZZ-NOT-EXISTS-${randomBytes(3).toString("hex")}`,
   });
@@ -747,6 +941,49 @@ async function scenario() {
     get.status === 405,
     `http ${get.status}`,
   );
+  const glossary = await rpc("resources/read", { uri: "sankhya://glossary" });
+  const glossaryText = glossary.json?.result?.contents?.[0]?.text ?? "";
+  record(
+    "R01",
+    "glossary resource is served and carries no secrets",
+    "text with the glossary, no key/token/session",
+    glossaryText.includes("Sankhya glossary") &&
+      !/x-api-key|mgeSession|mcp_[A-Za-z0-9_-]{20,}/i.test(glossaryText),
+    `http ${glossary.status}, ${glossaryText.length} chars`,
+  );
+  const fieldsRes = await rpc("resources/read", { uri: "sankhya://fields/sankhya_product_get" });
+  record(
+    "R02",
+    "fields resource describes the product tool for the caller",
+    "mentions codProd",
+    JSON.stringify(fieldsRes.json?.result ?? {}).includes("codProd"),
+    `http ${fieldsRes.status}`,
+  );
+  const noAuthBody = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+  const noToken = await rawRequest("/mcp", {
+    method: "POST",
+    headers: { ...MCP_HEADERS, authorization: "" },
+    body: noAuthBody,
+  });
+  record(
+    "A01",
+    "/mcp without a token is refused",
+    "401",
+    noToken.status === 401,
+    `http ${noToken.status}`,
+  );
+  const badToken = await rawRequest("/mcp", {
+    method: "POST",
+    headers: { ...MCP_HEADERS, authorization: `Bearer mcp_${"A".repeat(43)}` },
+    body: noAuthBody,
+  });
+  record(
+    "A02",
+    "/mcp with an unknown token is refused",
+    "401",
+    badToken.status === 401,
+    `http ${badToken.status}`,
+  );
   const big = await rawRequest("/mcp", {
     method: "POST",
     headers: MCP_HEADERS,
@@ -758,7 +995,7 @@ async function scenario() {
   if (haveData) {
     const lat = [];
     let okSeq = 0;
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < SEQ_CALLS; i++) {
       const x = await callTool("sankhya_product_get", { codProd: Number(data.codProd) });
       lat.push(x.ms);
       if (!x.json?.result?.isError) okSeq++;
@@ -766,24 +1003,24 @@ async function scenario() {
     const p95 = quantile(lat, 0.95);
     record(
       "P01",
-      "8 sequential calls succeed; p95 within SLO (2500 ms, ERP healthy)",
-      "8/8 ok and p95 <= 2500ms",
-      okSeq === 8 && p95 <= 2500,
-      `ok=${okSeq}/8 p50=${quantile(lat, 0.5)}ms p95=${p95}ms`,
+      `${SEQ_CALLS} sequential calls succeed; p95 within SLO (2500 ms, ERP healthy)`,
+      `${SEQ_CALLS}/${SEQ_CALLS} ok and p95 <= 2500ms`,
+      okSeq === SEQ_CALLS && p95 <= 2500,
+      `ok=${okSeq}/${SEQ_CALLS} p50=${quantile(lat, 0.5)}ms p95=${p95}ms`,
       { latenciesMs: lat },
     );
     const par = await Promise.all(
-      Array.from({ length: 12 }, () =>
+      Array.from({ length: PAR_CALLS }, () =>
         callTool("sankhya_product_get", { codProd: Number(data.codProd) }),
       ),
     );
     const okPar = par.filter((x) => !x.json?.result?.isError).length;
     record(
       "P02",
-      "12 concurrent calls are served without 5xx (bulkhead 8 + queue)",
-      "12/12 ok",
-      okPar === 12 && par.every((x) => x.status === 200),
-      `ok=${okPar}/12 max=${Math.max(...par.map((x) => x.ms))}ms`,
+      `${PAR_CALLS} concurrent calls are served without 5xx (bulkhead 8 + queue)`,
+      `${PAR_CALLS}/${PAR_CALLS} ok`,
+      okPar === PAR_CALLS && par.every((x) => x.status === 200),
+      `ok=${okPar}/${PAR_CALLS} max=${Math.max(...par.map((x) => x.ms))}ms`,
     );
   }
   return results.length;

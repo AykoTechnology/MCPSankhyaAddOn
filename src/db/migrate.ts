@@ -1,0 +1,101 @@
+import type { Db } from "./db.js";
+
+/** Append-only. Never edit an applied migration: add a new one. */
+export const MIGRATIONS: readonly { id: string; sql: string }[] = [
+  {
+    id: "001_init",
+    sql: `
+create table users (
+  id           uuid primary key default gen_random_uuid(),
+  tenant_id    text not null,
+  entra_oid    text not null,
+  upn          text not null,
+  display_name text,
+  status       text not null default 'active' check (status in ('active', 'disabled')),
+  synced_at    timestamptz,
+  created_at   timestamptz not null default now(),
+  unique (tenant_id, entra_oid)
+);
+
+create table user_groups (
+  user_id  uuid not null references users (id) on delete cascade,
+  group_id text not null,
+  primary key (user_id, group_id)
+);
+
+create table profiles (
+  id          uuid primary key default gen_random_uuid(),
+  name        text not null unique check (name ~ '^[a-z0-9][a-z0-9-]{1,62}$'),
+  description text not null default '',
+  updated_by  text not null,
+  updated_at  timestamptz not null default now()
+);
+
+create table profile_tools (
+  profile_id  uuid not null references profiles (id) on delete cascade,
+  tool_name   text not null,
+  fields      jsonb not null,
+  masks       jsonb not null default '{}'::jsonb,
+  max_records integer check (max_records is null or max_records between 1 and 100),
+  primary key (profile_id, tool_name)
+);
+
+create table assignments (
+  id           uuid primary key default gen_random_uuid(),
+  subject_type text not null check (subject_type in ('user', 'group')),
+  subject_id   text not null,
+  profile_id   uuid not null references profiles (id) on delete cascade,
+  unique (subject_type, subject_id, profile_id)
+);
+
+create table tokens (
+  id           uuid primary key default gen_random_uuid(),
+  user_id      uuid not null references users (id) on delete cascade,
+  label        text not null,
+  prefix       text not null,
+  token_hash   text not null unique,
+  expires_at   timestamptz not null,
+  revoked_at   timestamptz,
+  last_used_at timestamptz,
+  created_by   text not null,
+  created_at   timestamptz not null default now()
+);
+create index tokens_user_idx on tokens (user_id);
+
+create table audit_log (
+  id     bigserial primary key,
+  at     timestamptz not null default now(),
+  actor  text not null,
+  action text not null,
+  target text not null,
+  detail jsonb not null default '{}'::jsonb
+);
+`,
+  },
+  {
+    id: "002_user_disabled_reason",
+    sql: `
+-- Why a user is disabled: only Entra-driven disables are lifted automatically by the sync;
+-- an administrator's decision is never overridden by it.
+alter table users add column disabled_reason text check (disabled_reason in ('entra', 'admin'));
+`,
+  },
+];
+
+export async function migrate(db: Db): Promise<string[]> {
+  await db.exec(
+    "create table if not exists schema_migrations (id text primary key, applied_at timestamptz not null default now())",
+  );
+  const done = new Set(
+    (await db.query<{ id: string }>("select id from schema_migrations")).map((r) => r.id),
+  );
+  const applied: string[] = [];
+  for (const m of MIGRATIONS) {
+    if (done.has(m.id)) continue;
+    await db.exec(
+      `begin;\n${m.sql}\ninsert into schema_migrations (id) values ('${m.id}');\ncommit;`,
+    );
+    applied.push(m.id);
+  }
+  return applied;
+}
