@@ -60,3 +60,9 @@ Código em `src/admin/ui/` (processo próprio: `node dist/admin/ui/main.js`; sem
   uma única vez na resposta da criação, só o hash é gravado, o administrador **não** cria token para
   outra pessoa (só revoga) e a revogação é sempre limitada ao dono do token.
 
+## Quarta fatia entregue (2026-12-18): atribuições, grupos e estado do usuário
+- Atribuir perfis a usuários e a grupos do Entra é função só do administrador. A validação do
+  assunto (uuid existente, GUID) fica no `AdminService`, então vale também para o CLI.
+- Uma conta que a sincronização desativou só volta pelo Entra: a UI não a reativa, para não criar um
+  estado que a próxima sincronização desfaria.
+

@@ -28,6 +28,13 @@ import {
 import { type OidcClient, isAdmin } from "./oidc.js";
 import type { AdminSession, AdminSessions, UiRole } from "./sessions.js";
 import {
+  MAX_ASSIGN_FORM_BYTES,
+  NOTICES,
+  assignForm,
+  assignedTable,
+  statusForm,
+} from "./assignments.js";
+import {
   MAX_TOKEN_FORM_BYTES,
   type TokenRow,
   createTokenForm,
@@ -399,8 +406,75 @@ ${createTokenForm(session.csrf, active, extra.label, extra.error)}`,
       html(res, 404, layout("Not found", "", viewerOf(session), "<p>There is no such token.</p>"));
       return;
     }
-    redirect(res, by === "self" ? "/tokens?revoked=1" : `/users/${owner}?revoked=1`);
+    redirect(res, by === "self" ? "/tokens?revoked=1" : `/users/${owner}?notice=revoked`);
   }
+
+  /** Assign / unassign a profile, or enable / disable a user. Administrators only, all audited. */
+  async function assignmentAction(
+    req: IncomingMessage,
+    res: ServerResponse,
+    session: AdminSession,
+    type: "user" | "group",
+    id: string,
+    verb: string,
+  ): Promise<void> {
+    const back = type === "user" ? `/users/${id}` : `/groups/${id}`;
+    const form = await guardedForm(
+      req,
+      res,
+      session,
+      type === "user" ? "/users" : "/groups",
+      MAX_ASSIGN_FORM_BYTES,
+    );
+    if (!form) return;
+    const actor = `ui:${session.upn}`;
+    try {
+      if (verb === "status") {
+        const status = form.get("status");
+        if (type !== "user" || (status !== "active" && status !== "disabled")) {
+          throw new AdminError("Unknown status.");
+        }
+        await admin.setUserStatusAsAdmin(id, status, actor);
+        redirect(res, `${back}?notice=status`);
+        return;
+      }
+      const profile = (form.get("profile") ?? "").trim();
+      if (verb === "assign") await admin.assign({ type, id }, profile, actor);
+      else await admin.unassign({ type, id }, profile, actor);
+      redirect(res, `${back}?notice=${verb === "assign" ? "assigned" : "unassigned"}`);
+    } catch (error) {
+      if (!(error instanceof AdminError)) throw error;
+      html(
+        res,
+        400,
+        layout(
+          "Could not save",
+          type === "user" ? "/users" : "/groups",
+          viewerOf(session),
+          `<p class="notice error" role="alert">${esc(error.message)}</p><p class="actions"><a class="btn" href="${esc(back)}">Back</a></p>`,
+        ),
+      );
+    }
+  }
+
+  /** Who holds a profile: read-only, so an admin sees the reach of an edit before making it. */
+  async function assigneesSection(name: string): Promise<string> {
+    const who = await admin.profileAssignees(name);
+    const items = [
+      ...who.users.map((u) => `<li>${link(`/users/${u.id}`, u.upn).value}</li>`),
+      ...who.groups.map((g) => `<li>${link(`/groups/${g}`, `group ${g}`).value}</li>`),
+    ];
+    return `<h2>Assigned to</h2>${
+      items.length === 0
+        ? '<p class="muted">Nobody holds this profile yet.</p>'
+        : `<ul>${items.join("")}</ul><p class="muted">An edit applies to all of them within seconds.</p>`
+    }`;
+  }
+
+  const noticeOf = (url: URL): string => {
+    const text = NOTICES[url.searchParams.get("notice") ?? ""];
+    return text ? `<p class="notice ok" role="status">${esc(text)}</p>` : "";
+  };
 
   async function saveProfile(
     req: IncomingMessage,
@@ -543,7 +617,9 @@ ${createTokenForm(session.csrf, active, extra.label, extra.error)}`,
         ? (/^\/(profiles|tokens)$/.exec(path) ??
           new RegExp(`^/tokens/(${UUID})/revoke$`).exec(path) ??
           new RegExp(`^/users/(${UUID})/tokens/(${UUID})/revoke$`).exec(path) ??
-          new RegExp(`^/users/(${UUID})/revoke-all$`).exec(path))
+          new RegExp(`^/users/(${UUID})/revoke-all$`).exec(path) ??
+          new RegExp(`^/users/(${UUID})/(assign|unassign|status)$`).exec(path) ??
+          new RegExp(`^/groups/(${UUID})/(assign|unassign)$`).exec(path))
         : null;
     if (method !== "GET" && !post) {
       res.writeHead(405, headers("text/plain; charset=utf-8", { allow: "GET" }));
@@ -571,11 +647,20 @@ ${createTokenForm(session.csrf, active, extra.label, extra.error)}`,
         else await revokeToken(req, res, session, session.userId, post[1] as string, "self");
       } else if (!isAdminRole) {
         forbidden(res, session);
+      } else if (/\/(assign|unassign|status)$/.test(path)) {
+        await assignmentAction(
+          req,
+          res,
+          session,
+          path.startsWith("/groups/") ? "group" : "user",
+          post[1] as string,
+          post[2] as string,
+        );
       } else if (path.endsWith("/revoke-all")) {
         const form = await guardedForm(req, res, session, "/users", MAX_TOKEN_FORM_BYTES);
         if (!form) return;
         await admin.revokeAllTokens(post[1] as string, `ui:${session.upn}`);
-        redirect(res, `/users/${post[1] as string}?revoked=1`);
+        redirect(res, `/users/${post[1] as string}?notice=revoked`);
       } else {
         await revokeToken(req, res, session, post[1] as string, post[2] as string, "admin");
       }
@@ -640,17 +725,26 @@ ${createTokenForm(session.csrf, active, extra.label, extra.error)}`,
           access.displayName ?? access.upn,
           "/users",
           viewer,
-          `<p class="muted">${esc(access.upn)} · ${access.status === "disabled" ? `disabled (${esc(access.disabledReason ?? "?")})` : "active"}</p>
+          `${noticeOf(url)}<p class="muted">${esc(access.upn)} · ${access.status === "disabled" ? `disabled (${esc(access.disabledReason ?? "?")})` : "active"}</p>
+${statusForm(session.csrf, `/users/${access.id}/status`, access)}
 <h2>Profiles</h2>
-${richTable(
-  ["Profile", "Assigned"],
-  access.profiles.map((p) => [
-    link(`/profiles/${encodeURIComponent(p.name)}`, p.name),
-    p.via === "group" ? "through a group" : "directly",
-  ]),
+${assignedTable(
+  session.csrf,
+  access.profiles.map((p) => ({
+    name: p.name,
+    note: p.via === "group" ? `through group ${p.subject}` : "directly",
+    ...(p.via === "user" ? { removeAction: `/users/${access.id}/unassign` } : {}),
+  })),
+  (name) => link(`/profiles/${encodeURIComponent(name)}`, name),
+)}
+${assignForm(
+  session.csrf,
+  `/users/${access.id}/assign`,
+  ((await admin.listProfiles()) as { name: string }[])
+    .map((p) => p.name)
+    .filter((n) => !access.profiles.some((p) => p.name === n && p.via === "user")),
 )}
 <h2>Tokens</h2>
-${url.searchParams.get("revoked") === "1" ? '<p class="notice ok" role="status">Token revoked.</p>' : ""}
 ${tokenTable(session.csrf, (await admin.listTokens(access.id)) as unknown as TokenRow[], (id) => `/users/${access.id}/tokens/${id}/revoke`, now())}
 <form method="post" action="/users/${esc(access.id)}/revoke-all"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button type="submit" class="btn">Revoke all tokens of this user</button></form>
 <h2>Effective access</h2>
@@ -686,6 +780,72 @@ ${accessTable(access.grants)}
       );
       return;
     }
+    const groupMatch = new RegExp(`^/groups/(${UUID})$`).exec(path);
+    if (groupMatch) {
+      const gid = groupMatch[1] as string;
+      const assigned = await admin.assignedProfiles({ type: "group", id: gid });
+      const members = await admin.groupMembers(gid);
+      html(
+        res,
+        200,
+        layout(
+          "Group",
+          "/groups",
+          viewer,
+          `${noticeOf(url)}<p class="muted"><code>${esc(gid)}</code> · ${esc(members)} synced member${members === 1 ? "" : "s"}</p>
+<p class="muted">Every member receives these profiles in addition to their own: the union of fields, the smallest record limit and the strictest mask.</p>
+<h2>Profiles</h2>
+${assignedTable(
+  session.csrf,
+  assigned.map((name) => ({ name, note: "to the group", removeAction: `/groups/${gid}/unassign` })),
+  (name) => link(`/profiles/${encodeURIComponent(name)}`, name),
+)}
+${assignForm(
+  session.csrf,
+  `/groups/${gid}/assign`,
+  ((await admin.listProfiles()) as { name: string }[])
+    .map((p) => p.name)
+    .filter((n) => !assigned.includes(n)),
+)}
+<p class="actions"><a class="btn" href="/groups">Back to groups</a></p>`,
+        ),
+      );
+      return;
+    }
+    if (path === "/groups") {
+      const open = (url.searchParams.get("open") ?? "").trim().toLowerCase();
+      if (open && new RegExp(`^${UUID}$`).test(open)) {
+        redirect(res, `/groups/${open}`);
+        return;
+      }
+      const rows = await admin.listGroups();
+      html(
+        res,
+        open ? 400 : 200,
+        layout(
+          "Groups",
+          "/groups",
+          viewer,
+          `${open ? '<p class="notice error" role="alert">A group id is an Entra object id (a GUID).</p>' : ""}
+<p class="muted">Groups come from the Entra sync. Open one to give all its members a profile.</p>
+${richTable(
+  ["Group", "Members", "Profiles"],
+  rows.map((r) => [
+    typeof r["group_id"] === "string" ? link(`/groups/${r["group_id"]}`, r["group_id"]) : "",
+    r["members"],
+    r["profiles"],
+  ]),
+)}
+<h2>Open a group by id</h2>
+<form method="get" action="/groups" class="inline">
+<label for="open-group" class="visually-hidden">Entra group id</label>
+<input type="text" id="open-group" name="open" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" required>
+<button type="submit" class="btn">Open</button>
+</form>`,
+        ),
+      );
+      return;
+    }
     if (path === "/profiles/_new") {
       html(
         res,
@@ -716,7 +876,9 @@ ${accessTable(access.grants)}
           "Edit profile",
           "/profiles",
           viewer,
-          saved + profileForm(session.csrf, toFormState(profile)),
+          saved +
+            profileForm(session.csrf, toFormState(profile)) +
+            (await assigneesSection(profile.name)),
         ),
       );
       return;

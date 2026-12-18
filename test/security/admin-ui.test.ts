@@ -813,7 +813,7 @@ describe("profile editor", () => {
     expect(page).not.toContain("<code>document</code>");
     expect(page).toContain("<td>2</td>"); // the smaller limit wins
     expect(page).toMatch(/<code>email<\/code> <span class="tag info">redact<\/span>/); // stricter mask
-    expect(page).toContain("through a group");
+    expect(page).toContain(`through group ${GROUP}`);
     expect(page).toContain("directly");
     expect(page).toContain("personal data");
 
@@ -1176,5 +1176,232 @@ describe("roles and tokens", () => {
     expect((await post("/tokens", { label: "admin laptop", days: "7" }, csrf)).status).toBe(200);
     expect(await text(await b.request(`${s.base}/tokens`))).toContain("admin laptop");
     expect(await text(await b.request(`${s.base}/`))).toContain('href="/tokens"');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Assignments, groups and user status (phase 1B, slice 4)
+// ---------------------------------------------------------------------------------------------
+
+describe("assignments and user status", () => {
+  const DAVE = "55555555-5555-5555-5555-555555555555";
+
+  async function adminSession() {
+    const s = await setup();
+    const b = new Browser();
+    await signIn(b, s);
+    const csrfOf = async (path: string): Promise<string> =>
+      /name="csrf" value="([^"]+)"/.exec(
+        await text(await b.request(`${s.base}${path}`)),
+      )?.[1] as string;
+    const post = (
+      path: string,
+      fields: Record<string, string>,
+      csrf: string | null,
+      headers: Record<string, string> = { origin: s.base },
+    ) =>
+      b.request(`${s.base}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
+        body: new URLSearchParams(csrf === null ? fields : { csrf, ...fields }).toString(),
+      });
+    const dave = await s.admin.upsertUser(
+      { tenantId: TENANT, oid: DAVE, upn: "dave@example.com", displayName: "Dave" },
+      "test",
+    );
+    await s.admin.saveProfile(
+      "viewer",
+      "",
+      [{ tool: PRODUCT, fields: ["codProd", "description"] }],
+      "test",
+    );
+    const csrf = await csrfOf(`/users/${dave}`);
+    const assignmentCount = async (): Promise<number> =>
+      (await s.db.query<{ n: number }>("select count(*)::int as n from assignments"))[0]?.n ?? 0;
+    return { s, b, post, csrf, csrfOf, dave, assignmentCount };
+  }
+
+  it("assigns and removes a profile on a user, audited, with the effective access following", async () => {
+    const { s, b, post, csrf, dave } = await adminSession();
+    expect(await text(await b.request(`${s.base}/users/${dave}`))).toContain("No tools");
+
+    const add = await post(`/users/${dave}/assign`, { profile: "viewer" }, csrf);
+    expect(add.status).toBe(302);
+    expect(add.headers.get("location")).toBe(`/users/${dave}?notice=assigned`);
+    const page = await text(await b.request(`${s.base}/users/${dave}?notice=assigned`));
+    expect(page).toContain("Profile assigned.");
+    expect(page).toContain("directly");
+    expect(page).toContain(`<code>${PRODUCT}</code>`);
+    expect(page).toContain("Remove");
+
+    // Assigning it twice is idempotent; it never duplicates the row.
+    await post(`/users/${dave}/assign`, { profile: "viewer" }, csrf);
+    expect(await s.db.query("select 1 from assignments")).toHaveLength(1);
+
+    const remove = await post(`/users/${dave}/unassign`, { profile: "viewer" }, csrf);
+    expect(remove.headers.get("location")).toBe(`/users/${dave}?notice=unassigned`);
+    expect(await text(await b.request(`${s.base}/users/${dave}`))).toContain("No tools");
+
+    const audit = await s.db.query<{ actor: string; action: string }>(
+      "select actor, action from audit_log where action like 'assignment.%' order by id",
+    );
+    expect(audit.map((a) => a.action)).toEqual([
+      "assignment.add",
+      "assignment.add",
+      "assignment.remove",
+    ]);
+    expect(audit.every((a) => a.actor === "ui:ana.admin@example.com")).toBe(true);
+  });
+
+  it("assigns a profile to an Entra group, which every member then receives", async () => {
+    const { s, b, post, csrfOf, dave } = await adminSession();
+    await s.admin.setUserGroups(dave, [GROUP], "test");
+    expect(await text(await b.request(`${s.base}/groups`))).toContain(GROUP);
+    const csrf = await csrfOf(`/groups/${GROUP}`);
+
+    const add = await post(`/groups/${GROUP}/assign`, { profile: "viewer" }, csrf);
+    expect(add.headers.get("location")).toBe(`/groups/${GROUP}?notice=assigned`);
+    const group = await text(await b.request(`${s.base}/groups/${GROUP}`));
+    expect(group).toContain("1 synced member");
+    expect(group).toContain('href="/profiles/viewer"');
+    const user = await text(await b.request(`${s.base}/users/${dave}`));
+    expect(user).toContain(`through group ${GROUP}`);
+    expect(user).toContain(`<code>${PRODUCT}</code>`);
+    // A group-held profile cannot be removed from the user's own page.
+    expect(user).not.toContain(`action="/users/${dave}/unassign"`);
+
+    const profile = await text(await b.request(`${s.base}/profiles/viewer`));
+    expect(profile).toContain(`group ${GROUP}`);
+
+    await post(`/groups/${GROUP}/unassign`, { profile: "viewer" }, csrf);
+    expect(await text(await b.request(`${s.base}/users/${dave}`))).toContain("No tools");
+  });
+
+  it("opens a group by id, normalising case and refusing anything that is not a GUID", async () => {
+    const { s, b } = await adminSession();
+    const ok = await b.request(`${s.base}/groups?open=${GROUP.toUpperCase()}`);
+    expect(ok.status).toBe(302);
+    expect(ok.headers.get("location")).toBe(`/groups/${GROUP}`);
+    for (const bad of [
+      "nope",
+      "'; drop table assignments;--",
+      `${GROUP}x`,
+      "<script>alert(1)</script>",
+    ]) {
+      const r = await b.request(`${s.base}/groups?open=${encodeURIComponent(bad)}`);
+      expect(r.status, bad).toBe(400);
+      expect(await text(r)).not.toContain("<script>alert");
+    }
+  });
+
+  it("rejects an unknown profile, an unknown user and a malformed subject without writing", async () => {
+    const { s, post, csrf, dave, assignmentCount } = await adminSession();
+    const evil = `<script>alert(1)</script>`;
+    const unknown = await post(`/users/${dave}/assign`, { profile: evil }, csrf);
+    expect(unknown.status).toBe(400);
+    const echoed = await text(unknown);
+    expect(echoed).not.toContain("<script>alert");
+    expect((await post(`/users/${dave}/assign`, {}, csrf)).status).toBe(400);
+    const ghost = `${"7".repeat(8)}-7777-7777-7777-${"7".repeat(12)}`;
+    const noUser = await post(`/users/${ghost}/assign`, { profile: "viewer" }, csrf);
+    expect(noUser.status).toBe(400);
+    expect(await text(noUser)).toContain("no such user");
+    // Paths that are not a uuid never reach a handler.
+    for (const path of [
+      "/users/not-a-uuid/assign",
+      "/groups/not-a-guid/assign",
+      `/users/${dave}/grant`,
+    ]) {
+      expect((await post(path, { profile: "viewer" }, csrf)).status, path).toBe(405);
+    }
+    expect(await assignmentCount()).toBe(0);
+    expect(s).toBeTruthy();
+  });
+
+  it("requires the session token and a same-origin request for every change", async () => {
+    const { s, post, csrf, dave, assignmentCount } = await adminSession();
+    await s.admin.assign({ type: "user", id: dave }, "viewer", "test");
+    const targets: [string, Record<string, string>][] = [
+      [`/users/${dave}/assign`, { profile: "viewer" }],
+      [`/users/${dave}/unassign`, { profile: "viewer" }],
+      [`/users/${dave}/status`, { status: "disabled" }],
+      [`/groups/${GROUP}/assign`, { profile: "viewer" }],
+      [`/groups/${GROUP}/unassign`, { profile: "viewer" }],
+    ];
+    for (const [path, fields] of targets) {
+      for (const r of [
+        await post(path, fields, null),
+        await post(path, fields, "wrong"),
+        await post(path, fields, csrf, { origin: "https://evil.example" }),
+        await post(path, fields, csrf, {}),
+      ]) {
+        expect(r.status, path).toBe(403);
+      }
+    }
+    expect(await assignmentCount()).toBe(1); // untouched
+    expect((await s.admin.userAccess(dave))?.status).toBe("active");
+  });
+
+  it("lets only administrators change assignments: a user cannot grant themselves a profile", async () => {
+    const s = await setup({ identity: { oid: DAVE, upn: "dave@example.com", name: "Dave" } });
+    const dave = await s.admin.upsertUser(
+      { tenantId: TENANT, oid: DAVE, upn: "dave@example.com" },
+      "test",
+    );
+    await s.admin.saveProfile("secret-wide", "", [{ tool: PARTNER, fields: ["document"] }], "test");
+    const b = new Browser();
+    await signIn(b, s);
+    const page = await text(await b.request(`${s.base}/tokens`));
+    const csrf = /name="csrf" value="([^"]+)"/.exec(page)?.[1] as string;
+    const send = (path: string, fields: Record<string, string>) =>
+      b.request(`${s.base}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", origin: s.base },
+        body: new URLSearchParams({ csrf, ...fields }).toString(),
+      });
+    expect((await send(`/users/${dave}/assign`, { profile: "secret-wide" })).status).toBe(403);
+    expect((await send(`/groups/${GROUP}/assign`, { profile: "secret-wide" })).status).toBe(403);
+    expect((await send(`/users/${dave}/status`, { status: "disabled" })).status).toBe(403);
+    expect((await b.request(`${s.base}/groups`)).status).toBe(403);
+    expect((await b.request(`${s.base}/groups/${GROUP}`)).status).toBe(403);
+    expect(await s.db.query("select 1 from assignments")).toHaveLength(0);
+    expect((await s.admin.userAccess(dave))?.grants.size).toBe(0);
+  });
+
+  it("disables and re-enables a user, but leaves an account the directory sync disabled to Entra", async () => {
+    const { s, b, post, csrf, dave } = await adminSession();
+    expect(await text(await b.request(`${s.base}/users/${dave}`))).toContain("Disable this user");
+
+    expect((await post(`/users/${dave}/status`, { status: "bogus" }, csrf)).status).toBe(400);
+    const off = await post(`/users/${dave}/status`, { status: "disabled" }, csrf);
+    expect(off.headers.get("location")).toBe(`/users/${dave}?notice=status`);
+    const [row] = await s.db.query<{ status: string; disabled_reason: string }>(
+      "select status, disabled_reason from users where id::text = $1",
+      [dave],
+    );
+    expect(row).toEqual({ status: "disabled", disabled_reason: "admin" });
+    expect(await text(await b.request(`${s.base}/users/${dave}`))).toContain("Enable this user");
+
+    expect((await post(`/users/${dave}/status`, { status: "active" }, csrf)).status).toBe(302);
+    expect((await s.admin.userAccess(dave))?.status).toBe("active");
+
+    await s.admin.setUserStatus(dave, "disabled", "entra-sync", "entra");
+    const page = await text(await b.request(`${s.base}/users/${dave}`));
+    expect(page).toContain("Restore it in Entra");
+    expect(page).not.toContain("Enable this user");
+    const forced = await post(`/users/${dave}/status`, { status: "active" }, csrf);
+    expect(forced.status).toBe(400);
+    expect((await s.admin.userAccess(dave))?.status).toBe("disabled");
+  });
+
+  it("only shows fixed notices: a notice parameter cannot inject text or markup", async () => {
+    const { s, b, dave } = await adminSession();
+    const page = await text(
+      await b.request(
+        `${s.base}/users/${dave}?notice=${encodeURIComponent("<script>alert(1)</script>")}`,
+      ),
+    );
+    expect(page).not.toContain("<script>alert");
+    expect(page).not.toContain('role="status"');
   });
 });

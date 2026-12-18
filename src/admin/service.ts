@@ -33,7 +33,7 @@ export interface UserAccess {
   displayName: string | null;
   status: string;
   disabledReason: string | null;
-  profiles: { name: string; via: string }[];
+  profiles: { name: string; via: string; subject: string }[];
   /** Effective access after merging every assigned profile; empty means no tools at all. */
   grants: Grants;
 }
@@ -145,8 +145,8 @@ export class AdminService {
     ]);
     const user = users[0];
     if (!user) return undefined;
-    const profiles = await this.db.query<{ name: string; via: string }>(
-      `select p.name, case a.subject_type when 'user' then 'user' else 'group' end as via
+    const profiles = await this.db.query<{ name: string; via: string; subject: string }>(
+      `select p.name, a.subject_type as via, a.subject_id as subject
          from assignments a join profiles p on p.id = a.profile_id
         where (a.subject_type = 'user' and a.subject_id = $1)
            or (a.subject_type = 'group' and a.subject_id in
@@ -164,6 +164,82 @@ export class AdminService {
       profiles,
       grants,
     };
+  }
+
+  /** Entra groups the service knows (from synced memberships or an assignment). */
+  listGroups(limit = 200): Promise<Record<string, unknown>[]> {
+    return this.db.query(
+      `select g.group_id,
+              (select count(*)::int from user_groups m where m.group_id = g.group_id) as members,
+              (select count(*)::int from assignments a
+                 where a.subject_type = 'group' and a.subject_id = g.group_id) as profiles
+         from (select group_id from user_groups
+               union select subject_id from assignments where subject_type = 'group') g
+        order by g.group_id limit $1`,
+      [limit],
+    );
+  }
+
+  /** Profile names assigned straight to a user or to a group. */
+  async assignedProfiles(subject: { type: "user" | "group"; id: string }): Promise<string[]> {
+    const rows = await this.db.query<{ name: string }>(
+      `select p.name from assignments a join profiles p on p.id = a.profile_id
+        where a.subject_type = $1 and a.subject_id = $2 order by p.name`,
+      [subject.type, subject.id],
+    );
+    return rows.map((r) => r.name);
+  }
+
+  async groupMembers(groupId: string): Promise<number> {
+    const rows = await this.db.query<{ n: number }>(
+      "select count(*)::int as n from user_groups where group_id = $1",
+      [groupId],
+    );
+    return rows[0]?.n ?? 0;
+  }
+
+  /** Who holds a profile, for the editor page. */
+  async profileAssignees(
+    name: string,
+  ): Promise<{ users: { id: string; upn: string }[]; groups: string[] }> {
+    const users = await this.db.query<{ id: string; upn: string }>(
+      `select u.id, u.upn from assignments a
+         join profiles p on p.id = a.profile_id
+         join users u on a.subject_type = 'user' and u.id::text = a.subject_id
+        where p.name = $1 order by u.upn`,
+      [name],
+    );
+    const groups = await this.db.query<{ subject_id: string }>(
+      `select a.subject_id from assignments a join profiles p on p.id = a.profile_id
+        where p.name = $1 and a.subject_type = 'group' order by a.subject_id`,
+      [name],
+    );
+    return { users, groups: groups.map((g) => g.subject_id) };
+  }
+
+  /**
+   * Enable/disable from the UI. An account the directory sync disabled (it left the Entra groups
+   * or was disabled there) is not re-enabled here: the sync would only undo it, so the fix belongs
+   * in Entra.
+   */
+  async setUserStatusAsAdmin(
+    userId: string,
+    status: "active" | "disabled",
+    actor: string,
+  ): Promise<void> {
+    const rows = await this.db.query<{ status: string; disabled_reason: string | null }>(
+      "select status, disabled_reason from users where id::text = $1",
+      [userId],
+    );
+    const user = rows[0];
+    if (!user) throw new AdminError("There is no such user.");
+    if (status === "active" && user.status === "disabled" && user.disabled_reason === "entra") {
+      throw new AdminError(
+        "This account was disabled by the directory sync: restore it in Entra, not here.",
+      );
+    }
+    if (user.status === status) return;
+    await this.setUserStatus(userId, status, actor, "admin");
   }
 
   async overview(): Promise<Record<string, number>> {
@@ -277,11 +353,32 @@ export class AdminService {
     }
   }
 
-  async assign(
+  /** Users are uuids that exist; groups are Entra object ids (GUIDs), stored lowercase. */
+  private async checkSubject(
     subject: { type: "user" | "group"; id: string },
+    mustExist: boolean,
+  ): Promise<{ type: "user" | "group"; id: string }> {
+    const id = subject.id.trim().toLowerCase();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) {
+      throw new AdminError(
+        subject.type === "user"
+          ? "A user id is a uuid."
+          : "A group id is an Entra object id (GUID).",
+      );
+    }
+    if (subject.type === "user" && mustExist) {
+      const rows = await this.db.query("select 1 from users where id::text = $1", [id]);
+      if (rows.length === 0) throw new AdminError("There is no such user.");
+    }
+    return { type: subject.type, id };
+  }
+
+  async assign(
+    rawSubject: { type: "user" | "group"; id: string },
     profileName: string,
     actor: string,
   ): Promise<void> {
+    const subject = await this.checkSubject(rawSubject, true);
     const profile = await this.db.query<{ id: string }>("select id from profiles where name = $1", [
       profileName,
     ]);
@@ -298,10 +395,11 @@ export class AdminService {
   }
 
   async unassign(
-    subject: { type: "user" | "group"; id: string },
+    rawSubject: { type: "user" | "group"; id: string },
     profileName: string,
     actor: string,
   ): Promise<void> {
+    const subject = await this.checkSubject(rawSubject, false);
     await this.db.query(
       `delete from assignments where subject_type = $1 and subject_id = $2
          and profile_id = (select id from profiles where name = $3)`,

@@ -239,11 +239,19 @@ describe("profile enforcement (security test 7)", () => {
     const t = await makeAuthApp();
     const u = await t.userWithToken("alice", []);
     await t.admin.saveProfile("viewers", "", [{ tool: TOOL, fields: ["codProd"] }], "test");
-    await t.admin.setUserGroups(u.userId, ["entra-group-1"], "entra-sync");
-    await t.admin.assign({ type: "group", id: "entra-group-1" }, "viewers", "test");
+    await t.admin.setUserGroups(u.userId, ["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"], "entra-sync");
+    await t.admin.assign(
+      { type: "group", id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" },
+      "viewers",
+      "test",
+    );
     const { rpc } = await serve(t);
     expect((await rpc(u.token, "tools/list")).status).toBe(200);
-    await t.admin.unassign({ type: "group", id: "entra-group-1" }, "viewers", "test");
+    await t.admin.unassign(
+      { type: "group", id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa" },
+      "viewers",
+      "test",
+    );
     expect((await rpc(u.token, "tools/list")).status).toBe(403);
   });
 });

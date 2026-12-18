@@ -38,6 +38,7 @@ function navFor(viewer: Viewer): readonly { href: string; label: string }[] {
       ? [
           { href: "/", label: "Overview" },
           { href: "/users", label: "Users" },
+          { href: "/groups", label: "Groups" },
           { href: "/profiles", label: "Profiles" },
         ]
       : []),
@@ -157,6 +158,7 @@ h1 { font-size: var(--font-h1-size); line-height: var(--font-h1-line-height); fo
 h2 { font-size: var(--font-h2-size); line-height: var(--font-h2-line-height); font-weight: var(--font-h2-weight); margin: var(--space-8) 0 var(--space-3); }
 h3 { font-size: var(--font-h3-size); line-height: var(--font-h3-line-height); font-weight: var(--font-h3-weight); margin: 0 0 var(--space-2); }
 .scroll { overflow-x: auto; }
+.scroll + form, .scroll + p { margin-top: var(--space-4); }
 table { width: 100%; border-collapse: collapse; background: var(--color-bg-surface); border: 1px solid var(--color-border-default); border-radius: var(--radius-md); }
 th, td { text-align: left; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--color-border-subtle); vertical-align: top; }
 th { color: var(--color-text-secondary); font: 600 var(--font-micro-size)/1.4 var(--font-heading); letter-spacing: var(--tracking-label); text-transform: uppercase; background: var(--color-bg-frame); }
@@ -170,6 +172,8 @@ td { font-size: var(--font-body-sm-size); }
 .btn.primary { background: var(--color-action-primary); border-color: var(--color-action-primary); color: var(--color-action-primary-fg); }
 .btn.primary:hover { background: var(--color-action-primary-hover); }
 .btn.primary:active { background: var(--color-action-primary-press); }
+form.inline { display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; margin: var(--space-3) 0; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .actions { display: flex; gap: var(--space-3); align-items: center; margin-top: var(--space-6); flex-wrap: wrap; }
 .center { max-width: 26rem; margin: var(--space-16) auto; text-align: center; }
 .notice { padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); border: 1px solid var(--color-border-strong); background: var(--color-bg-surface); margin-bottom: var(--space-4); }
