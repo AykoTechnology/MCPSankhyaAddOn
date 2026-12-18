@@ -30,6 +30,7 @@ const schema = z.object({
   ADMIN_GROUP_IDS: z.string().default(""),
   ADMIN_SESSION_IDLE_MIN: z.coerce.number().int().min(1).max(240).default(30),
   ADMIN_SESSION_MAX_HOURS: z.coerce.number().int().min(1).max(24).default(8),
+  ADMIN_FONTS_DIR: z.string().min(1).optional(),
 });
 
 export interface AdminUiConfig {
@@ -51,6 +52,8 @@ export interface AdminUiConfig {
   };
   admins: { oids: string[]; groupIds: string[] };
   session: { idleMs: number; maxMs: number };
+  /** Optional folder with the licensed AYKO webfonts (never committed); absent = Satoshi/Arial fallback. */
+  fontsDir: string | undefined;
 }
 
 export function loadAdminUiConfig(source: NodeJS.ProcessEnv = process.env): AdminUiConfig {
@@ -93,6 +96,7 @@ export function loadAdminUiConfig(source: NodeJS.ProcessEnv = process.env): Admi
   return {
     env: e.MCP_ENV,
     logLevel: e.LOG_LEVEL,
+    fontsDir: e.ADMIN_FONTS_DIR,
     databaseUrl: e.DATABASE_URL,
     host: e.ADMIN_HOST,
     port: e.ADMIN_PORT,

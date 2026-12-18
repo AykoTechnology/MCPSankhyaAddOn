@@ -1,9 +1,30 @@
 import { timingSafeEqual } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from "node:http";
 import type { Logger } from "pino";
-import type { AdminService } from "../service.js";
+import { AdminError, type AdminService } from "../service.js";
 import type { AdminUiConfig } from "./config.js";
-import { CSS, type Viewer, esc, layout, table } from "./html.js";
+import { LOGO_BLACK, LOGO_WHITE, TOKENS_CSS } from "./brand.js";
+import {
+  COMPONENTS_CSS,
+  FONT_FILES,
+  type Viewer,
+  esc,
+  fontFaces,
+  layout,
+  richTable,
+} from "./html.js";
+import {
+  FormError,
+  MAX_PROFILE_FORM_BYTES,
+  accessTable,
+  emptyProfile,
+  link,
+  parseProfileForm,
+  profileForm,
+  toFormState,
+} from "./profiles.js";
 import { type OidcClient, isAdmin } from "./oidc.js";
 import type { AdminSession, AdminSessions } from "./sessions.js";
 
@@ -36,13 +57,13 @@ function parseCookies(header: string | undefined): Map<string, string> {
   return out;
 }
 
-async function readForm(req: IncomingMessage): Promise<URLSearchParams> {
+async function readForm(req: IncomingMessage, maxBytes = MAX_FORM_BYTES): Promise<URLSearchParams> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     const buf = chunk as Buffer;
     size += buf.length;
-    if (size > MAX_FORM_BYTES) throw new RangeError("form too large");
+    if (size > maxBytes) throw new RangeError("form too large");
     chunks.push(buf);
   }
   return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
@@ -62,6 +83,24 @@ export function createAdminUiServer(deps: AdminUiDeps): Server {
   const now = deps.now ?? Date.now;
   let window = { start: 0, count: 0 };
 
+  // Licensed webfonts are never in the repository: serve only the fixed names that exist on disk.
+  const fonts = new Map<string, Buffer>();
+  if (config.fontsDir) {
+    for (const file of Object.keys(FONT_FILES)) {
+      const path = join(config.fontsDir, file);
+      if (existsSync(path)) fonts.set(file, readFileSync(path));
+    }
+  }
+  const css = `${fontFaces([...fonts.keys()])}\n${TOKENS_CSS}\n${COMPONENTS_CSS}`;
+  const assets = new Map<string, { type: string; body: string | Buffer }>([
+    ["/assets/admin.css", { type: "text/css; charset=utf-8", body: css }],
+    ["/assets/ayko-wordmark-branco.svg", { type: "image/svg+xml", body: LOGO_WHITE }],
+    ["/assets/ayko-wordmark-preto.svg", { type: "image/svg+xml", body: LOGO_BLACK }],
+    ...[...fonts].map(
+      ([file, body]) => [`/assets/fonts/${file}`, { type: "font/woff2", body }] as const,
+    ),
+  ]);
+
   const cookie = (name: string, value: string, maxAgeS: number): string =>
     `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${String(maxAgeS)}${secure ? "; Secure" : ""}`;
 
@@ -70,7 +109,7 @@ export function createAdminUiServer(deps: AdminUiDeps): Server {
       "content-type": type,
       "cache-control": "no-store",
       "content-security-policy":
-        "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+        "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY",
       "referrer-policy": "no-referrer",
@@ -224,6 +263,69 @@ export function createAdminUiServer(deps: AdminUiDeps): Server {
     });
   }
 
+  async function saveProfile(
+    req: IncomingMessage,
+    res: ServerResponse,
+    session: AdminSession,
+  ): Promise<void> {
+    const viewer = viewerOf(session);
+    const form = await readForm(req, MAX_PROFILE_FORM_BYTES);
+    if (!sameOrigin(req) || !equal(form.get("csrf") ?? "", session.csrf)) {
+      html(res, 403, layout("Forbidden", "/profiles", viewer, "<p>Request rejected.</p>"));
+      return;
+    }
+    let parsed;
+    try {
+      parsed = parseProfileForm(form);
+    } catch (error) {
+      if (!(error instanceof FormError)) throw error;
+      html(
+        res,
+        400,
+        layout("Profile", "/profiles", viewer, `<p class="notice error">${esc(error.message)}</p>`),
+      );
+      return;
+    }
+    const state = {
+      mode: parsed.mode,
+      name: parsed.name,
+      description: parsed.description,
+      tools: parsed.tools,
+    };
+    const show = (status: number, message: string): void =>
+      html(
+        res,
+        status,
+        layout(
+          parsed.mode === "edit" ? "Edit profile" : "New profile",
+          "/profiles",
+          viewer,
+          profileForm(session.csrf, state, message),
+        ),
+      );
+
+    const existing = await admin.getProfile(parsed.name);
+    if (parsed.mode === "new" && existing) {
+      show(
+        409,
+        `A profile named "${parsed.name}" already exists. Open it from the list to edit it.`,
+      );
+      return;
+    }
+    if (parsed.mode === "edit" && !existing) {
+      show(404, `There is no profile named "${parsed.name}".`);
+      return;
+    }
+    try {
+      await admin.saveProfile(parsed.name, parsed.description, parsed.tools, `ui:${session.upn}`);
+    } catch (error) {
+      if (!(error instanceof AdminError)) throw error;
+      show(400, error.message);
+      return;
+    }
+    redirect(res, `/profiles/${encodeURIComponent(parsed.name)}?saved=1`);
+  }
+
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!hostAllowed(req)) {
       res.writeHead(403, headers("text/plain; charset=utf-8"));
@@ -239,9 +341,10 @@ export function createAdminUiServer(deps: AdminUiDeps): Server {
       res.end('{"status":"ok"}');
       return;
     }
-    if (path === "/assets/admin.css" && method === "GET") {
-      res.writeHead(200, headers("text/css; charset=utf-8"));
-      res.end(CSS);
+    const asset = method === "GET" ? assets.get(path) : undefined;
+    if (asset) {
+      res.writeHead(200, headers(asset.type, { "cache-control": "private, max-age=3600" }));
+      res.end(asset.body);
       return;
     }
 
@@ -297,18 +400,25 @@ export function createAdminUiServer(deps: AdminUiDeps): Server {
       return;
     }
 
-    // Everything below needs a signed-in admin.
-    if (method !== "GET") {
+    // Everything below needs a signed-in admin. The only state-changing page route is POST /profiles.
+    const isSave = method === "POST" && path === "/profiles";
+    if (method !== "GET" && !isSave) {
       res.writeHead(405, headers("text/plain; charset=utf-8", { allow: "GET" }));
       res.end("method not allowed");
       return;
     }
     const session = await currentSession(req);
     if (!session) {
-      redirect(res, "/auth/login");
+      if (isSave) notice(res, 401, "Signed out", "Your session has ended. Sign in again.");
+      else redirect(res, "/auth/login");
       return;
     }
     const viewer = viewerOf(session);
+
+    if (isSave) {
+      await saveProfile(req, res, session);
+      return;
+    }
 
     if (path === "/") {
       const o = await admin.overview();
@@ -322,7 +432,39 @@ export function createAdminUiServer(deps: AdminUiDeps): Server {
           "/",
           viewer,
           `<div class="cards">${card("Users", o["users"])}${card("Active users", o["active_users"])}${card("Profiles", o["profiles"])}${card("Active tokens", o["active_tokens"])}</div>
-<p class="muted">Signed in as ${esc(session.upn)}. This first release is read-only; profile and token management arrive next.</p>`,
+<p class="muted">Signed in as ${esc(session.upn)}. Profiles can be edited here; assignments and tokens arrive next.</p>`,
+        ),
+      );
+      return;
+    }
+    const userMatch =
+      /^\/users\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(path);
+    if (userMatch) {
+      const access = await admin.userAccess(userMatch[1] as string);
+      if (!access) {
+        html(res, 404, layout("Not found", "/users", viewer, "<p>There is no such user.</p>"));
+        return;
+      }
+      html(
+        res,
+        200,
+        layout(
+          access.displayName ?? access.upn,
+          "/users",
+          viewer,
+          `<p class="muted">${esc(access.upn)} · ${access.status === "disabled" ? `disabled (${esc(access.disabledReason ?? "?")})` : "active"}</p>
+<h2>Profiles</h2>
+${richTable(
+  ["Profile", "Assigned"],
+  access.profiles.map((p) => [
+    link(`/profiles/${encodeURIComponent(p.name)}`, p.name),
+    p.via === "group" ? "through a group" : "directly",
+  ]),
+)}
+<h2>Effective access</h2>
+<p class="muted">What this user receives on /mcp right now: the union of fields, the smallest record limit and the strictest mask.</p>
+${accessTable(access.grants)}
+<p class="actions"><a class="btn" href="/users">Back to users</a></p>`,
         ),
       );
       return;
@@ -336,10 +478,10 @@ export function createAdminUiServer(deps: AdminUiDeps): Server {
           "Users",
           "/users",
           viewer,
-          table(
+          richTable(
             ["User", "Name", "Status", "Groups", "Active tokens"],
             rows.map((r) => [
-              r["upn"],
+              typeof r["id"] === "string" ? link(`/users/${r["id"]}`, String(r["upn"])) : r["upn"],
               r["display_name"] ?? "",
               r["status"] === "disabled"
                 ? `disabled (${typeof r["disabled_reason"] === "string" ? r["disabled_reason"] : "?"})`
@@ -348,6 +490,41 @@ export function createAdminUiServer(deps: AdminUiDeps): Server {
               r["active_tokens"],
             ]),
           ),
+        ),
+      );
+      return;
+    }
+    if (path === "/profiles/_new") {
+      html(
+        res,
+        200,
+        layout("New profile", "/profiles", viewer, profileForm(session.csrf, emptyProfile())),
+      );
+      return;
+    }
+    const profileMatch = /^\/profiles\/([a-z0-9][a-z0-9-]{1,62})$/.exec(path);
+    if (profileMatch) {
+      const profile = await admin.getProfile(profileMatch[1] as string);
+      if (!profile) {
+        html(
+          res,
+          404,
+          layout("Not found", "/profiles", viewer, "<p>There is no such profile.</p>"),
+        );
+        return;
+      }
+      const saved =
+        url.searchParams.get("saved") === "1"
+          ? '<p class="notice ok" role="status">Profile saved.</p>'
+          : "";
+      html(
+        res,
+        200,
+        layout(
+          "Edit profile",
+          "/profiles",
+          viewer,
+          saved + profileForm(session.csrf, toFormState(profile)),
         ),
       );
       return;
@@ -361,16 +538,19 @@ export function createAdminUiServer(deps: AdminUiDeps): Server {
           "Profiles",
           "/profiles",
           viewer,
-          table(
-            ["Profile", "Description", "Tools", "Assignments", "Updated by"],
-            rows.map((r) => [
-              r["name"],
-              r["description"],
-              r["tools"],
-              r["assignments"],
-              r["updated_by"],
-            ]),
-          ),
+          `<p class="actions"><a class="btn primary" href="/profiles/_new">New profile</a></p>
+${richTable(
+  ["Profile", "Description", "Tools", "Assignments", "Updated by"],
+  rows.map((r) => [
+    typeof r["name"] === "string"
+      ? link(`/profiles/${encodeURIComponent(r["name"])}`, r["name"])
+      : r["name"],
+    r["description"],
+    r["tools"],
+    r["assignments"],
+    r["updated_by"],
+  ]),
+)}`,
         ),
       );
       return;

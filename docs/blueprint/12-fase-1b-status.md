@@ -21,10 +21,40 @@ Branch `claude/phase-1b-admin-ui`. Decisão: ADR-0008.
   estranho. Conferi por mutação que remover a checagem de CSRF, a de autorização ou a de `nonce`
   faz testes falharem.
 
+## Fatia 2 — editor de perfis e identidade AYKO
+- **Editor de perfis** (`/profiles`, `/profiles/_new`, `/profiles/<nome>`, `POST /profiles`):
+  só oferece as colunas que cada tool declara (o formulário é gerado do catálogo), com máscara
+  (`redact|last4|email|cpf`) e limite de registros por tool. Cria ou edita; o nome não muda e uma
+  criação nunca sobrescreve um perfil existente. Máscaras em colunas filhas (`contacts.email`)
+  são preservadas e editáveis, mas só se criam pela CLI. Campos com dado pessoal ou financeiro
+  levam uma etiqueta de texto (`personal data` / `financial`).
+- **Todo salvamento** passa por `AdminService.saveProfile` (que valida de novo contra o catálogo),
+  exige sessão, `Origin` do mesmo site e token CSRF, aceita no máximo 32 KB e grava `profile.save`
+  na auditoria com `ui:<upn>` como ator.
+- **Acesso efetivo** (`/users/<id>`): mostra os perfis do usuário (direto ou por grupo) e o que ele
+  recebe de fato em `/mcp`, calculado pela mesma consulta e pelo mesmo `mergeGrants` que o servidor
+  usa (`src/policy/store.ts`): união dos campos, menor limite (nunca acima do teto da tool) e
+  máscara mais restrita. Sem perfil = "No tools" (negado por padrão).
+- **Identidade AYKO v1.1** (proposta do pacote `design-ayko`): tokens copiados sem alteração
+  (`src/admin/ui/brand.ts`, gerado; o tema claro vira `prefers-color-scheme`, porque a UI não tem
+  script), wordmark oficial em SVG (branco no escuro, preto no claro, 30 px, com a assinatura do
+  produto ao lado), violeta com texto preto, foco em Cyan, raios angulares, títulos em Konnect e
+  interface em Satoshi, *skip link* e foco visível. A CSP continua sem `unsafe-inline`
+  (acrescentado só `font-src 'self'`); nenhuma cor fica fora dos tokens.
+- **Fontes:** o pacote recebido **não traz arquivos de fonte** (só a política). A UI usa
+  `Satoshi → Arial` até que o time disponibilize os `woff2` licenciados em `ADMIN_FONTS_DIR`; só
+  cinco nomes fixos são servidos e uma fonte ausente não gera regra nem 404.
+- **Testes:** 12 novos de segurança do editor (sessão, CSRF/`Origin`, fronteira do catálogo,
+  coluna/ferramenta/máscara/limite inválidos, criação × edição, XSS, tamanho, pré-visualização) e
+  `test/unit/admin-ui-brand.test.ts` (contraste WCAG de 19 pares nos dois temas, só tokens, SVGs
+  inertes, fontes, etiquetas sensíveis × catálogo). Conferi por mutação que remover a checagem de
+  CSRF/`Origin` do salvamento derruba o teste.
+- **Decisões do pacote ainda em aberto** (`design-ayko/PLANO-DE-IMPLEMENTACAO.md`, F0): vetor do
+  símbolo "A", aprovação da Marca para as derivações de UI e o registro formal da regra de
+  assinatura produto + AYKO. A v1.1 está marcada como proposta.
+
 ## Próximas fatias
-1. Editor de perfis (só colunas declaradas pela tool, máscaras e limite) e pré-visualização do
-   acesso efetivo.
-2. Atribuições a usuários e grupos, desativação, histórico com antes/depois.
+1. Atribuições a usuários e grupos e desativação.
 3. Tokens (autoatendimento, papel `mcp-user`), com o texto exibido uma única vez.
 4. Aprovação de segunda pessoa para perfis que liberam dados de pessoas ou preços.
 5. Painel de operação somente leitura (ou dashboards do OpenTelemetry).

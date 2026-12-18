@@ -6,7 +6,8 @@ import {
   hashToken,
   tokenPrefix,
 } from "../auth/tokens.js";
-import { MASK_KINDS, type MaskKind } from "../policy/grants.js";
+import { type Grants, MASK_KINDS, type MaskKind, mergeGrants } from "../policy/grants.js";
+import { loadGrantRows } from "../policy/store.js";
 
 export class AdminError extends Error {}
 
@@ -15,6 +16,23 @@ export interface ProfileToolInput {
   fields: string[];
   maxRecords?: number;
   masks?: Record<string, MaskKind>;
+}
+
+export interface ProfileView {
+  name: string;
+  description: string;
+  tools: ProfileToolInput[];
+}
+
+export interface UserAccess {
+  id: string;
+  upn: string;
+  displayName: string | null;
+  status: string;
+  disabledReason: string | null;
+  profiles: { name: string; via: string }[];
+  /** Effective access after merging every assigned profile; empty means no tools at all. */
+  grants: Grants;
 }
 
 export interface UserInput {
@@ -73,6 +91,76 @@ export class AdminService {
          from profiles p order by p.name limit $1`,
       [limit],
     );
+  }
+
+  /** One profile with its tools, for the editor. Undefined when it does not exist. */
+  async getProfile(name: string): Promise<ProfileView | undefined> {
+    const rows = await this.db.query<{ id: string; name: string; description: string }>(
+      "select id, name, description from profiles where name = $1",
+      [name],
+    );
+    const profile = rows[0];
+    if (!profile) return undefined;
+    const tools = await this.db.query<{
+      tool_name: string;
+      fields: unknown;
+      masks: unknown;
+      max_records: number | null;
+    }>(
+      "select tool_name, fields, masks, max_records from profile_tools where profile_id::text = $1 order by tool_name",
+      [profile.id],
+    );
+    return {
+      name: profile.name,
+      description: profile.description,
+      tools: tools.map((t) => ({
+        tool: t.tool_name,
+        fields: Array.isArray(t.fields)
+          ? t.fields.filter((f): f is string => typeof f === "string")
+          : [],
+        ...(t.max_records !== null ? { maxRecords: t.max_records } : {}),
+        masks: Object.fromEntries(
+          Object.entries((t.masks ?? {}) as Record<string, unknown>).filter(
+            (e): e is [string, MaskKind] =>
+              typeof e[1] === "string" && MASK_KINDS.includes(e[1] as MaskKind),
+          ),
+        ),
+      })),
+    };
+  }
+
+  /** A user with how access reaches them and what they effectively get (same merge as /mcp). */
+  async userAccess(userId: string): Promise<UserAccess | undefined> {
+    const users = await this.db.query<{
+      id: string;
+      upn: string;
+      display_name: string | null;
+      status: string;
+      disabled_reason: string | null;
+    }>("select id, upn, display_name, status, disabled_reason from users where id::text = $1", [
+      userId,
+    ]);
+    const user = users[0];
+    if (!user) return undefined;
+    const profiles = await this.db.query<{ name: string; via: string }>(
+      `select p.name, case a.subject_type when 'user' then 'user' else 'group' end as via
+         from assignments a join profiles p on p.id = a.profile_id
+        where (a.subject_type = 'user' and a.subject_id = $1)
+           or (a.subject_type = 'group' and a.subject_id in
+                (select group_id from user_groups where user_id::text = $1))
+        order by p.name`,
+      [userId],
+    );
+    const grants = mergeGrants(await loadGrantRows(this.db, userId), this.catalog);
+    return {
+      id: user.id,
+      upn: user.upn,
+      displayName: user.display_name,
+      status: user.status,
+      disabledReason: user.disabled_reason,
+      profiles,
+      grants,
+    };
   }
 
   async overview(): Promise<Record<string, number>> {

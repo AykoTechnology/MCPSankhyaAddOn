@@ -40,3 +40,16 @@ Código em `src/admin/ui/` (processo próprio: `node dist/admin/ui/main.js`; sem
   15 s para tokens e o intervalo de cache da política), pois os processos são separados.
 - **Ainda não feito:** editor de perfis, atribuições, tokens (autoatendimento), aprovação de segunda
   pessoa, histórico com antes/depois e reversão, papel `mcp-user`.
+
+## Segunda fatia entregue (2026-12-18): editor de perfis e identidade AYKO
+- O editor monta o formulário a partir do catálogo de tools do código e salva por
+  `AdminService.saveProfile`, que valida de novo. A tela não tem como ampliar o que o código
+  permite, e um teste garante que nenhuma coluna fora do catálogo (nem credencial) é oferecida ou
+  aceita.
+- A pré-visualização do acesso efetivo usa a mesma consulta e o mesmo `mergeGrants` do plano de
+  dados (`src/policy/store.ts`), para que o que o administrador vê seja o que o servidor aplica.
+- `POST /profiles` é a única rota de página que grava: sessão, `Origin` do mesmo site e token CSRF,
+  limite de 32 KB, ator `ui:<upn>` na auditoria.
+- Identidade visual: design system AYKO v1.1 (proposto), só com tokens, logotipo oficial em SVG e
+  sem relaxar a CSP (só `font-src 'self'`). Fontes licenciadas ficam fora do Git (`ADMIN_FONTS_DIR`).
+

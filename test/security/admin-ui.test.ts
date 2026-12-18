@@ -1,4 +1,7 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer as netServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { type Server, request as httpRequest } from "node:http";
 import pino from "pino";
 import { afterEach, describe, expect, it } from "vitest";
@@ -414,7 +417,8 @@ describe("CSRF on sign-out", () => {
 
   it("does not accept state-changing verbs on read-only pages", async () => {
     const { s, b, csrf } = await loggedIn();
-    for (const path of ["/", "/users", "/profiles"]) {
+    // POST /profiles is the one page route that saves (covered in admin-ui-profiles.test.ts).
+    for (const path of ["/", "/users", "/profiles/_new", "/profiles/some-profile"]) {
       const r = await b.request(`${s.base}${path}`, {
         ...form(csrf),
         headers: { ...form(csrf).headers, origin: s.base },
@@ -429,13 +433,24 @@ describe("pages and headers", () => {
     const s = await setup();
     const b = new Browser();
     await signIn(b, s);
-    for (const path of ["/", "/users", "/profiles", "/healthz", "/assets/admin.css", "/nope"]) {
+    for (const path of [
+      "/",
+      "/users",
+      "/profiles",
+      "/healthz",
+      "/assets/admin.css",
+      "/assets/ayko-wordmark-branco.svg",
+      "/nope",
+    ]) {
       const r = await b.request(`${s.base}${path}`);
       expect(r.headers.get("content-security-policy"), path).toContain("default-src 'none'");
       expect(r.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
       expect(r.headers.get("content-security-policy")).not.toContain("unsafe-inline");
       expect(r.headers.get("x-content-type-options")).toBe("nosniff");
-      expect(r.headers.get("cache-control")).toBe("no-store");
+      // Pages are never cached; the static brand assets (no data in them) may be, privately.
+      expect(r.headers.get("cache-control"), path).toBe(
+        path.startsWith("/assets/") ? "private, max-age=3600" : "no-store",
+      );
       expect(r.headers.get("referrer-policy")).toBe("no-referrer");
       expect(r.headers.get("x-frame-options")).toBe("DENY");
     }
@@ -453,7 +468,7 @@ describe("pages and headers", () => {
     await signIn(b, s);
     const users = await text(await b.request(`${s.base}/users`));
     expect(users).not.toContain("<script>");
-    expect(users).not.toContain("<img");
+    expect(users).not.toContain("<img src=x"); // the brand logo <img> is legitimate; the injected one is not
     expect(users).toContain("&lt;script&gt;");
     const profiles = await text(await b.request(`${s.base}/profiles`));
     expect(profiles).not.toContain("<script>");
@@ -511,5 +526,362 @@ describe("secure cookies when the public URL is https", () => {
     const home = await b.request("https://admin.example.test/");
     expect(home.status).toBe(200);
     expect(home.headers.get("strict-transport-security")).toContain("max-age=");
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Profile editor (phase 1B, slice 2)
+// ---------------------------------------------------------------------------------------------
+
+const PRODUCT = "sankhya_product_get";
+const PARTNER = "sankhya_partner_get";
+
+interface Body {
+  csrf?: string | null;
+  mode?: "new" | "edit";
+  name?: string;
+  description?: string;
+  f?: string[];
+  extra?: [string, string][];
+}
+
+function formBody(b: Body): string {
+  const p = new URLSearchParams();
+  if (b.csrf !== null && b.csrf !== undefined) p.set("csrf", b.csrf);
+  p.set("mode", b.mode ?? "new");
+  p.set("name", b.name ?? "");
+  p.set("description", b.description ?? "");
+  for (const f of b.f ?? []) p.append("f", f);
+  for (const [k, v] of b.extra ?? []) p.append(k, v);
+  return p.toString();
+}
+
+describe("profile editor", () => {
+  async function editor() {
+    const s = await setup();
+    const b = new Browser();
+    await signIn(b, s);
+    const page = await text(await b.request(`${s.base}/profiles/_new`));
+    const csrf = /name="csrf" value="([^"]+)"/.exec(page)?.[1] as string;
+    expect(csrf).toBeTruthy();
+    const post = (body: Body, headers: Record<string, string> = { origin: s.base }) =>
+      b.request(`${s.base}/profiles`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
+        body: formBody({ csrf, ...body }),
+      });
+    const saves = async () =>
+      (
+        await s.db.query<{ n: number }>(
+          "select count(*)::int as n from audit_log where action = 'profile.save'",
+        )
+      )[0]?.n;
+    return { s, b, csrf, post, saves, page };
+  }
+
+  it("keeps every editor page and the save behind a session", async () => {
+    const s = await setup();
+    const b = new Browser();
+    for (const path of [
+      "/profiles/_new",
+      "/profiles/some-profile",
+      `/users/${"0".repeat(8)}-0000-0000-0000-${"0".repeat(12)}`,
+    ]) {
+      const r = await b.request(`${s.base}${path}`);
+      expect(r.status, path).toBe(302);
+      expect(r.headers.get("location")).toBe("/auth/login");
+    }
+    const save = await b.request(`${s.base}/profiles`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin: s.base },
+      body: formBody({ csrf: "x", name: "ghost", f: [`${PRODUCT}|codProd`] }),
+    });
+    expect(save.status).toBe(401);
+    expect(await s.db.query("select 1 from profiles")).toHaveLength(0);
+  });
+
+  it("refuses a save without the token, with a wrong one, or from another origin", async () => {
+    const { s, post, saves } = await editor();
+    const body = { name: "sneaky", f: [`${PRODUCT}|codProd`] };
+    const attempts = [
+      await post({ ...body, csrf: null }),
+      await post({ ...body, csrf: "wrong-token" }),
+      await post(body, { origin: "https://evil.example" }),
+      await post(body, {}),
+      await post(body, { "sec-fetch-site": "cross-site" }),
+    ];
+    for (const r of attempts) expect(r.status).toBe(403);
+    expect(await s.db.query("select 1 from profiles")).toHaveLength(0);
+    expect(await saves()).toBe(0);
+  });
+
+  it("creates a profile, audits it with the admin as actor and round-trips the form", async () => {
+    const { s, b, post, saves } = await editor();
+    const r = await post({
+      name: "commercial-basic",
+      description: "Catalog lookups",
+      f: [`${PRODUCT}|codProd`, `${PRODUCT}|description`, `${PARTNER}|name`, `${PARTNER}|email`],
+      extra: [
+        [`max.${PRODUCT}`, "25"],
+        [`mask.${PARTNER}|email`, "email"],
+        [`mask.${PARTNER}|document`, "cpf"], // not granted: dropped, not an error
+      ],
+    });
+    expect(r.status).toBe(302);
+    expect(r.headers.get("location")).toBe("/profiles/commercial-basic?saved=1");
+
+    const stored = await s.admin.getProfile("commercial-basic");
+    expect(stored?.description).toBe("Catalog lookups");
+    const product = stored?.tools.find((t) => t.tool === PRODUCT);
+    expect(product).toMatchObject({ fields: ["codProd", "description"], maxRecords: 25 });
+    const partner = stored?.tools.find((t) => t.tool === PARTNER);
+    expect(partner?.masks).toEqual({ email: "email" });
+
+    const audit = await s.db.query<{ actor: string }>(
+      "select actor from audit_log where action = 'profile.save'",
+    );
+    expect(audit).toEqual([{ actor: "ui:ana.admin@example.com" }]);
+    expect(await saves()).toBe(1);
+
+    const page = await text(await b.request(`${s.base}/profiles/commercial-basic?saved=1`));
+    expect(page).toContain("Profile saved.");
+    expect(page).toMatch(new RegExp(`value="${PRODUCT}\\|codProd" checked`));
+    expect(page).not.toMatch(new RegExp(`value="${PRODUCT}\\|reference" checked`));
+    expect(page).toContain('value="25"');
+    const list = await text(await b.request(`${s.base}/profiles`));
+    expect(list).toContain('href="/profiles/commercial-basic"');
+  });
+
+  it("cannot grant a column, a tool or a mask the code does not declare", async () => {
+    const { s, post, saves } = await editor();
+    const cases: [string, Body][] = [
+      ["unknown column", { name: "bad-one", f: [`${PRODUCT}|SENHA`] }],
+      ["credential column", { name: "bad-two", f: [`${PARTNER}|password`] }],
+      ["unknown tool", { name: "bad-three", f: ["sankhya_contract_delete|numContrato"] }],
+      ["write-looking tool", { name: "bad-four", f: ["CreateEvent|id"] }],
+      ["malformed selection", { name: "bad-five", f: ["nobar"] }],
+      [
+        "unknown mask",
+        {
+          name: "bad-six",
+          f: [`${PRODUCT}|codProd`],
+          extra: [[`mask.${PRODUCT}|codProd`, "rot13"]],
+        },
+      ],
+      [
+        "zero limit",
+        { name: "bad-seven", f: [`${PRODUCT}|codProd`], extra: [[`max.${PRODUCT}`, "0"]] },
+      ],
+      [
+        "huge limit",
+        { name: "bad-eight", f: [`${PRODUCT}|codProd`], extra: [[`max.${PRODUCT}`, "101"]] },
+      ],
+      [
+        "text limit",
+        { name: "bad-nine", f: [`${PRODUCT}|codProd`], extra: [[`max.${PRODUCT}`, "ten"]] },
+      ],
+      ["bad name", { name: "Bad Name!", f: [`${PRODUCT}|codProd`] }],
+      ["reserved path", { name: "_new", f: [`${PRODUCT}|codProd`] }],
+    ];
+    for (const [label, body] of cases) {
+      const r = await post(body);
+      expect(r.status, label).toBe(400);
+    }
+    expect(await s.db.query("select 1 from profiles")).toHaveLength(0);
+    expect(await saves()).toBe(0);
+  });
+
+  it("offers only catalog columns in the form, never a credential", async () => {
+    const { page } = await editor();
+    expect(page).toContain(`value="${PRODUCT}|codProd"`);
+    expect(page).not.toMatch(/SENHA|password|x-api-key|mgeSession/i);
+    // Every checkbox value is "<tool>|<column>" for a column the tool declares.
+    const values = [...page.matchAll(/name="f" value="([^"]+)"/g)].map((m) => m[1] as string);
+    const catalog = toolCatalog();
+    expect(values.length).toBeGreaterThan(40);
+    for (const v of values) {
+      const [tool, column] = v.split("|") as [string, string];
+      expect(catalog.get(tool), v).toContain(column);
+    }
+  });
+
+  it("does not overwrite on create, and does not create on edit", async () => {
+    const { s, post } = await editor();
+    await post({ name: "keep-me", description: "original", f: [`${PRODUCT}|codProd`] });
+    const again = await post({
+      name: "keep-me",
+      description: "hijack",
+      f: [`${PRODUCT}|reference`],
+    });
+    expect(again.status).toBe(409);
+    expect((await s.admin.getProfile("keep-me"))?.description).toBe("original");
+    const edit = await post({ mode: "edit", name: "never-existed", f: [`${PRODUCT}|codProd`] });
+    expect(edit.status).toBe(404);
+    expect(await s.admin.getProfile("never-existed")).toBeUndefined();
+  });
+
+  it("replaces tools on edit, keeps child-column masks and forbids a rename", async () => {
+    const { s, b, post } = await editor();
+    await s.admin.saveProfile(
+      "with-child",
+      "d",
+      [{ tool: PARTNER, fields: ["name", "contacts"], masks: { "contacts.email": "email" } }],
+      "test",
+    );
+    const page = await text(await b.request(`${s.base}/profiles/with-child`));
+    expect(page).toContain("contacts.email");
+    expect(page).toContain("readonly");
+    // Saving the page as it was keeps the child mask; the form never drops it silently.
+    const r = await post({
+      mode: "edit",
+      name: "with-child",
+      description: "d2",
+      f: [`${PARTNER}|name`, `${PARTNER}|contacts`],
+      extra: [[`mask.${PARTNER}|contacts.email`, "email"]],
+    });
+    expect(r.status).toBe(302);
+    const stored = await s.admin.getProfile("with-child");
+    expect(stored?.description).toBe("d2");
+    expect(stored?.tools[0]?.masks).toEqual({ "contacts.email": "email" });
+    // Unticking everything removes the grants (deny by default), it does not keep the old ones.
+    await post({ mode: "edit", name: "with-child", f: [] });
+    expect((await s.admin.getProfile("with-child"))?.tools).toEqual([]);
+  });
+
+  it("rejects an oversized form", async () => {
+    const { b, s, csrf } = await editor();
+    const r = await b.request(`${s.base}/profiles`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin: s.base },
+      body: `csrf=${csrf}&description=${"a".repeat(40_000)}`,
+    });
+    expect(r.status).toBe(413);
+  });
+
+  it("escapes hostile input echoed back in errors and stored descriptions", async () => {
+    const { s, b, post } = await editor();
+    const evil = `"><script>alert(1)</script>`;
+    const r = await post({ name: evil, description: evil, f: [`${PRODUCT}|codProd`] });
+    expect(r.status).toBe(400);
+    const echoed = await text(r);
+    expect(echoed).not.toContain("<script>");
+    expect(echoed).toContain("&lt;script&gt;");
+    await s.admin.saveProfile("xss-profile", evil, [], "test");
+    const page = await text(await b.request(`${s.base}/profiles/xss-profile`));
+    expect(page).not.toContain("<script>");
+    expect(page).toContain("&lt;script&gt;");
+  });
+
+  it("previews what a user effectively gets: the union of profiles, the strictest limit and mask", async () => {
+    const { s, b } = await editor();
+    const user = await s.admin.upsertUser(
+      { tenantId: TENANT, oid: OTHER_OID, upn: "carol@example.com", displayName: "Carol" },
+      "test",
+    );
+    // Nothing assigned: deny by default.
+    const none = await text(await b.request(`${s.base}/users/${user}`));
+    expect(none).toContain("No tools");
+
+    await s.admin.saveProfile(
+      "wide",
+      "",
+      [{ tool: PARTNER, fields: ["name", "email"], maxRecords: 3, masks: { email: "email" } }],
+      "test",
+    );
+    await s.admin.saveProfile(
+      "narrow",
+      "",
+      [
+        {
+          tool: PARTNER,
+          fields: ["name", "email", "phone"],
+          maxRecords: 2,
+          masks: { email: "redact" },
+        },
+      ],
+      "test",
+    );
+    await s.admin.assign({ type: "user", id: user }, "wide", "test");
+    await s.admin.setUserGroups(user, [GROUP], "test");
+    await s.admin.assign({ type: "group", id: GROUP }, "narrow", "test");
+
+    const page = await text(await b.request(`${s.base}/users/${user}`));
+    expect(page).toContain(`<code>${PARTNER}</code>`);
+    for (const f of ["name", "email", "phone"]) expect(page).toContain(`<code>${f}</code>`);
+    expect(page).not.toContain("<code>document</code>");
+    expect(page).toContain("<td>2</td>"); // the smaller limit wins
+    expect(page).toMatch(/<code>email<\/code> <span class="tag info">redact<\/span>/); // stricter mask
+    expect(page).toContain("through a group");
+    expect(page).toContain("directly");
+    expect(page).toContain("personal data");
+
+    // The preview is the server's own merge: it never shows more than /mcp would grant.
+    const access = await s.admin.userAccess(user);
+    expect([...(access?.grants.get(PARTNER)?.fields ?? [])].sort()).toEqual([
+      "email",
+      "name",
+      "phone",
+    ]);
+    expect(access?.grants.get(PARTNER)?.maxRecords).toBe(2);
+  });
+
+  it("answers an unknown user or profile with 404 and a malformed id without touching the database", async () => {
+    const { s, b } = await editor();
+    expect(
+      (await b.request(`${s.base}/users/${"1".repeat(8)}-1111-1111-1111-${"1".repeat(12)}`)).status,
+    ).toBe(404);
+    expect((await b.request(`${s.base}/profiles/no-such-profile`)).status).toBe(404);
+    for (const path of [
+      "/users/1' or '1'='1",
+      "/users/%00",
+      "/profiles/..%2f..%2fetc",
+      "/profiles/A_B",
+    ]) {
+      expect((await b.request(`${s.base}${path}`)).status, path).toBe(404);
+    }
+  });
+});
+
+describe("brand assets and fonts", () => {
+  it("serves the stylesheet and logos, with no inline style or script in any page", async () => {
+    const s = await setup();
+    const b = new Browser();
+    await signIn(b, s);
+    const css = await text(await b.request(`${s.base}/assets/admin.css`));
+    expect(css).toContain("--color-brand-violet: #B063FF");
+    expect(css).not.toContain("@font-face"); // no licensed font files configured
+    const logo = await b.request(`${s.base}/assets/ayko-wordmark-branco.svg`);
+    expect(logo.status).toBe(200);
+    expect(logo.headers.get("content-type")).toBe("image/svg+xml");
+    for (const path of ["/", "/users", "/profiles", "/profiles/_new"]) {
+      const page = await text(await b.request(`${s.base}${path}`));
+      expect(page, path).not.toMatch(/\sstyle=|<style|<script|\son\w+=/i);
+      expect(page, path).toContain('alt="AYKO"');
+      expect(page, path).toContain('href="#main"'); // skip link
+    }
+    const r = await b.request(`${s.base}/`);
+    expect(r.headers.get("content-security-policy")).toContain("font-src 'self'");
+  });
+
+  it("serves a webfont only when its fixed file exists in ADMIN_FONTS_DIR, and nothing else", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ayko-fonts-"));
+    writeFileSync(join(dir, "konnect-700.woff2"), "not-a-real-font");
+    writeFileSync(join(dir, "secrets.txt"), "do-not-serve");
+    const s = await setup({ env: { ADMIN_FONTS_DIR: dir } });
+    const b = new Browser();
+    const css = await text(await b.request(`${s.base}/assets/admin.css`));
+    expect(css).toContain("/assets/fonts/konnect-700.woff2");
+    expect(css).not.toContain("konnect-800.woff2"); // absent file: no rule, so no 404 on the page
+    const font = await b.request(`${s.base}/assets/fonts/konnect-700.woff2`);
+    expect(font.status).toBe(200);
+    expect(font.headers.get("content-type")).toBe("font/woff2");
+    for (const path of [
+      "/assets/fonts/secrets.txt",
+      "/assets/fonts/konnect-800.woff2",
+      "/assets/fonts/..%2fsecrets.txt",
+      "/assets/fonts/../../etc/passwd",
+    ]) {
+      expect((await b.request(`${s.base}${path}`)).status, path).not.toBe(200);
+    }
   });
 });
