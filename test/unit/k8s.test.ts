@@ -121,6 +121,7 @@ describe("kubernetes manifests: hardened pods", () => {
     const cm = kind("ConfigMap").find((c) => c["metadata"].name === "mcp-config")!["data"];
     expect(cm["MCP_ENV"]).toBe("prd");
     expect(cm["MCP_AUTO_MIGRATE"]).toBe("false");
+    expect(cm["AUDIT_LOG_FILE"]).toBe("stdout"); // read-only root: no file to write
     expect(cm["SANKHYA_BASE_URL"]).toMatch(/^https:\/\//);
     expect(cm["MCP_ALLOWED_HOSTS"]).toContain("mcp-sankhya");
     expect(JSON.stringify(cm)).not.toContain("SANKHYA_ALLOW_INSECURE_HTTP");

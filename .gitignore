@@ -8,3 +8,6 @@ coverage/
 !config/.env.admin-ui.example
 *.log
 evidence/
+
+# A file sink pointed at a literal "stdout" path (tests); never versioned
+/stdout

@@ -36,8 +36,9 @@ Branch `claude/phase-2-deploy`. Decisão: ADR-0009.
 - **Não verificado:** a UI contra PostgreSQL real (os testes usam PGlite) e o login real no Entra.
 
 ## Próximas fatias
-1. Criptografia em repouso do etcd e da instância do banco, que são da infraestrutura.
-3. Observabilidade: coletor OTLP, alertas e destino da auditoria que só aceita acréscimo.
+1. Criptografia em repouso do etcd e da instância do banco (infraestrutura) e o acesso privado,
+   TLS e backups do PostgreSQL.
+3. Coletor OTLP e o armazenamento write-once da auditoria (da plataforma), mais uma métrica de saúde do sync do Entra.
 4. Decidir se os metadados das tools saem do código que as executa (ADR-0009, Consequências).
 
 ## Sincronização do Entra na UI (feito)
@@ -103,3 +104,17 @@ certo em cada `DATABASE_URL`. Passo a passo e requisitos da instância: `deploy/
 - **Não verificado:** PostgreSQL real (a aplicação de privilégios por coluna e o `format` rodaram no
   PGlite, que é o motor do Postgres compilado para WebAssembly); a conexão por login e senha (o teste
   alterna o papel na mesma sessão); o `REASSIGN OWNED` de um banco existente; backups e a rede privada.
+
+## Alertas e destino da auditoria (feito)
+- `deploy/observability/alerts.yaml`: 9 regras sobre as métricas reais. `test/unit/alerts.test.ts` deriva
+  os nomes Prometheus do código (`instruments.ts`) e recusa métrica, rótulo ou código de erro que não
+  exista, runbook ausente, agrupamento por identidade e o nível de "aberto" do circuito; seis mutações
+  foram pegas.
+- `AUDIT_LOG_FILE=stdout` (ConfigMap do `mcp`): a auditoria vira um stream próprio no stdout, marcado
+  `"stream":"audit"`. Os testes cobrem o formato, a ausência de valores de filtro, o hash com chave e
+  o arquivo append-only; a mutação "hash ignora os filtros" escapava e ganhou teste.
+- **Não verificado:** nenhuma regra foi carregada num Prometheus (a tradução OTel → Prometheus
+  `.` → `_`, `_total`, `_milliseconds` é a padrão, e pode diferir no pipeline de vocês); o envio do
+  stdout a um armazenamento write-once é do cluster; sem coletor OTLP não há métrica alguma, e é o que
+  `McpTelemetryMissing` avisa. A sincronização do Entra na UI não emite métrica: o painel `/ops` mostra
+  a última execução, mas não há alerta de "sync parada".
