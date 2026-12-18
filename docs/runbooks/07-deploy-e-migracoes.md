@@ -10,6 +10,20 @@ Duas imagens do mesmo commit: `mcp-sankhya` (plano de dados) e `mcp-sankhya-admi
 3. **Subir a UI.** Ela também confere as migrações antes de ouvir.
 4. Conferir `/readyz` do `/mcp` e `/healthz` da UI.
 
+## Release: por digest e com a assinatura conferida
+A pipeline (`.github/workflows/image.yml`) publica `mcp` e `admin` por digest, assinados com cosign
+(sem chave), e entrega os manifests com os digests já preenchidos (`scripts/release/set-digests.mjs`).
+Antes de aplicar, confira a assinatura de cada imagem:
+
+```bash
+cosign verify ghcr.io/aykotechnology/mcpsankhyaaddon/mcp@sha256:<digest> \
+  --certificate-identity-regexp '^https://github.com/AykoTechnology/MCPSankhyaAddOn/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Implante sempre por digest. Não use tag nem um digest copiado de outra fonte. A promoção para produção
+exige a aprovação do *environment* `production` no GitHub.
+
 ## Voltar atrás
 - Volte as imagens para o digest anterior; o esquema não volta (migrações não se desfazem).
 - Nunca edite uma migração aplicada: acrescente outra.

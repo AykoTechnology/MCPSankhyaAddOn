@@ -38,7 +38,6 @@ Branch `claude/phase-2-deploy`. Decisão: ADR-0009.
 ## Próximas fatias
 1. Infraestrutura como código restante: PostgreSQL com acesso privado, uma conta de banco por processo
    (DDL só no Job de migração) e a integração do cofre que cria os Secrets (External Secrets ou CSI).
-2. Pipeline: varredura de dependências e de imagem, SBOM, assinatura e promoção por ambiente.
 3. Observabilidade: coletor OTLP, alertas e destino da auditoria que só aceita acréscimo.
 4. Decidir se os metadados das tools saem do código que as executa (ADR-0009, Consequências).
 
@@ -62,3 +61,24 @@ segredos vêm de três Secrets criados pelo cofre, nunca do Git.
 - **Não verificado:** nenhum `kubectl apply` ou `kustomize build` (não há cluster nem as ferramentas aqui);
   os valores `REPLACE-*` e os CIDRs vêm do ambiente de vocês; `NetworkPolicy` filtra por IP, então o
   caminho até `graph.microsoft.com` exige proxy de saída ou política por nome (Cilium/Calico).
+
+## Pipeline de release (feito, nunca executado)
+`.github/workflows/image.yml`: verificação (tipos, lint, formato, testes com cobertura, build e
+`npm audit`) e, para cada imagem (`mcp`, `admin`), build local, **varredura Trivy que falha em
+HIGH/CRITICAL com correção**, conferência do usuário `65532:65532` e só então o push. Publica apenas a
+partir de `main` e de tags `v*`, nunca de branches de feature nem de PR; assina por digest com
+cosign (sem chave, Sigstore), atesta a procedência, anexa o SBOM CycloneDX e não cria tag `latest`.
+O job `release` fica atrás do *environment* `production` (aprovação manual) e entrega os
+`kustomization.yaml` com os digests (`scripts/release/set-digests.mjs`) como artefato. Ele não tem
+credencial de cluster: aplicar é um passo do sistema de implantação de vocês.
+- **Verificado:** `test/unit/pipeline.test.ts` (12 testes) cobre permissões, o portão de publicação,
+  a ordem varredura → push, assinatura por digest, ausência de `latest`, ausência de acesso ao
+  cluster, só o `GITHUB_TOKEN` como segredo e o script de digests; nove mutações foram pegas.
+- **Não verificado:** o workflow nunca rodou (a cobrança do GitHub Actions está bloqueada); as
+  versões das actions (`trivy-action`, `cosign-installer` e outras) estão por tag e **não por digest**
+  até o Renovate abrir o PR de fixação (`helpers:pinGitHubActionDigests`); a assinatura keyless exige
+  que o repositório permita `id-token`; um *required reviewers* no environment `production` precisa
+  ser configurado nas configurações do GitHub.
+- **Fora da pipeline, por decisão:** não há varredura de segredos nem SAST. Ative *secret scanning* com
+  *push protection* no GitHub (depende do plano) e escolha uma ferramenta de SAST; ficam como
+  pendência. O Azure Pipelines continua como verificação reserva, sem publicar nada.

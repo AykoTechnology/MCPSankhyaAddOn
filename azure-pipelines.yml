@@ -25,7 +25,9 @@ steps:
     displayName: Tests + coverage thresholds
   - script: npm run build
     displayName: Build
-  # Build both images (ADR-0009). Nothing is pushed yet: publishing, SBOM and signing come next.
+  # Build both images (ADR-0009). Nothing is pushed from here. Publishing, scan, SBOM, signing and the
+  # release manifests live in .github/workflows/image.yml; this file stays a verification fallback
+  # while GitHub Actions is unavailable.
   - script: >
       docker build --target mcp -t mcp-sankhya:$(Build.BuildId)
       --build-arg REVISION=$(Build.SourceVersion) --build-arg CREATED=$(Build.QueuedTime) .
@@ -36,4 +38,3 @@ steps:
     displayName: Build image (management UI)
   - script: npm audit --audit-level=high --omit=dev
     displayName: Dependency audit (SCA)
-  # TODO(phase 1/2): CodeQL/Semgrep (SAST), secret scanning, SBOM (CycloneDX), image build + sign.

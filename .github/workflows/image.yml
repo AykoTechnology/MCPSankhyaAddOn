@@ -1,11 +1,17 @@
+# Release pipeline (ADR-0009: two images). Feature branches only verify, build and scan; nothing is
+# pushed, signed or promoted from them. Images are published from main and v* tags, signed keyless
+# (Sigstore, bound to this workflow) and handed over by digest.
 name: image
 
 on:
   push:
     branches: [main, dev, uat, "claude/**"]
     tags: ["v*"]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
+# Read-only by default; each job asks for what it needs.
 permissions:
   contents: read
 
@@ -16,72 +22,147 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
+        with: { node-version: 22, cache: npm }
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format
       - run: npx vitest run --coverage
+      - run: npm run build
       - run: npm audit --audit-level=high --omit=dev
 
-  publish:
+  image:
     needs: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        target: [mcp, admin]
+    # Publishing only from main and release tags, never from feature branches or pull requests.
     permissions:
       contents: read
-      packages: write # push to ghcr.io with the workflow GITHUB_TOKEN
-      id-token: write # build provenance
+      packages: write # push to ghcr.io with the workflow token
+      id-token: write # keyless signing and provenance
       attestations: write
     env:
-      IMAGE: ghcr.io/${{ github.repository }}
+      PUBLISH: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+    outputs:
+      mcp: ${{ steps.digest.outputs.mcp }}
+      admin: ${{ steps.digest.outputs.admin }}
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - id: name
+        # GHCR names are lowercase; the repository name is not.
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}/${{ matrix.target }}" >> "$GITHUB_OUTPUT"
+      - name: Build (local, not pushed)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          load: true
+          push: false
+          tags: scan/${{ matrix.target }}:${{ github.sha }}
+          build-args: |
+            REVISION=${{ github.sha }}
+            CREATED=${{ github.event.head_commit.timestamp || github.run_started_at }}
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+      - name: Scan the image (fails on fixed HIGH/CRITICAL findings)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: scan/${{ matrix.target }}:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          vuln-type: os,library
+      - name: Check the image runs as the numeric non-root user
+        run: |
+          user="$(docker image inspect scan/${{ matrix.target }}:${{ github.sha }} --format '{{.Config.User}}')"
+          test "$user" = "65532:65532" || { echo "unexpected user: $user"; exit 1; }
+      - name: Log in to GHCR
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
+        if: env.PUBLISH == 'true'
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.IMAGE }}
+          images: ${{ steps.name.outputs.image }}
+          # Tags are for people; deployments use the digest. No `latest`.
           tags: |
-            type=sha,format=short
-            type=ref,event=branch
+            type=sha,format=long
             type=semver,pattern={{version}}
-            type=raw,value=latest,enable={{is_default_branch}}
-          labels: |
-            org.opencontainers.image.title=mcp-sankhya-addon
-            org.opencontainers.image.description=Read-only MCP server over the Ayko Connect (Sankhya) Get services
-      - id: build
+      - id: push
+        if: env.PUBLISH == 'true'
         uses: docker/build-push-action@v6
         with:
           context: .
+          target: ${{ matrix.target }}
           push: true
           platforms: linux/amd64
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            REVISION=${{ github.sha }}
+            CREATED=${{ github.event.head_commit.timestamp || github.run_started_at }}
           provenance: mode=max
           sbom: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.target }}
+      - uses: sigstore/cosign-installer@v3
+        if: env.PUBLISH == 'true'
+      - name: Sign by digest (keyless)
+        if: env.PUBLISH == 'true'
+        run: cosign sign --yes "${{ steps.name.outputs.image }}@${{ steps.push.outputs.digest }}"
       - uses: actions/attest-build-provenance@v2
+        if: env.PUBLISH == 'true'
         with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-name: ${{ steps.name.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
-      - name: Summary
-        run: |
-          {
-            echo "### Image published"
-            echo '```'
-            echo "${{ steps.meta.outputs.tags }}"
-            echo "digest: ${{ steps.build.outputs.digest }}"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+      - name: CycloneDX SBOM attached to the digest
+        if: env.PUBLISH == 'true'
+        uses: anchore/sbom-action@v0
+        with:
+          image: ${{ steps.name.outputs.image }}@${{ steps.push.outputs.digest }}
+          format: cyclonedx-json
+          output-file: sbom-${{ matrix.target }}.cdx.json
+      - id: digest
+        if: env.PUBLISH == 'true'
+        run: echo "${{ matrix.target }}=${{ steps.push.outputs.digest }}" >> "$GITHUB_OUTPUT"
+
+  # Turns the two digests into patched kustomizations. Applying them to a cluster is a separate,
+  # approved step of the deployment system, which holds the cluster credentials; this workflow
+  # never has them.
+  release:
+    needs: image
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    # A required-reviewers rule on this environment makes promotion a manual approval.
+    environment: production
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Write the digests into the kustomizations
+        run: >
+          node scripts/release/set-digests.mjs
+          --mcp "${{ needs.image.outputs.mcp }}" --admin "${{ needs.image.outputs.admin }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-manifests-${{ github.sha }}
+          path: deploy/k8s
+          retention-days: 90
