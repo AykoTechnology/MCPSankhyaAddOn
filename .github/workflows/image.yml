@@ -109,7 +109,7 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=${{ matrix.target }}
       - name: Scan the image (fails on fixed HIGH/CRITICAL findings)
-        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0 (the tags are v-prefixed; pinned by commit)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0: pinned by commit; v0.28.0 pulls a setup-trivy tag that no longer exists
         with:
           image-ref: scan/${{ matrix.target }}:${{ github.sha }}
           severity: HIGH,CRITICAL
