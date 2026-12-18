@@ -1,0 +1,3 @@
+{"stream":"audit","ts":"2026-12-18T18:53:22.832Z","tool":"sankhya_partner_get","actor":"user-1","records":1,"bytes":120,"truncated":false,"outcome":"ok","latencyMs":12,"filtersHash":"446d69e6d39864f92aa810eac4536a96"}
+{"stream":"audit","ts":"2026-12-18T18:53:22.833Z","tool":"sankhya_partner_get","actor":"user-1","records":1,"bytes":120,"truncated":false,"outcome":"error","latencyMs":12,"errorCode":"RATE_LIMITED","filtersHash":"446d69e6d39864f92aa810eac4536a96"}
+{"stream":"audit","ts":"2026-12-18T18:53:22.842Z","tool":"sankhya_partner_get","actor":"user-1","records":1,"bytes":120,"truncated":false,"outcome":"ok","latencyMs":12,"filtersHash":"446d69e6d39864f92aa810eac4536a96"}

@@ -11,7 +11,7 @@ import { SankhyaClient } from "./sankhya/client.js";
 import { createDispatcher } from "./sankhya/http.js";
 import { SankhyaAuthenticator } from "./sankhya/login.js";
 import { SessionManager } from "./sankhya/session-manager.js";
-import { Auditor, fileAuditSink } from "./telemetry/audit.js";
+import { Auditor, auditSinkFor } from "./telemetry/audit.js";
 import { registerGauges } from "./telemetry/instruments.js";
 import { startOtel } from "./telemetry/otel.js";
 import { createLogger } from "./telemetry/logger.js";
@@ -77,7 +77,7 @@ export async function createApp(config: AppConfig = loadConfig()): Promise<App> 
   const auditor = new Auditor(
     logger,
     config.secrets.auditHmacKey,
-    config.telemetry.auditLogFile ? fileAuditSink(config.telemetry.auditLogFile) : undefined,
+    auditSinkFor(config.telemetry.auditLogFile),
   );
   const cache = new ResultCache({ maxEntries: config.limits.cacheMaxEntries });
   registerGauges({ circuitState: () => client.circuitState, cacheEntries: () => cache.size });
