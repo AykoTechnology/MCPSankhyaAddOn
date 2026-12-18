@@ -6,7 +6,7 @@ route to the Sankhya service. Nothing here creates an Ingress, a LoadBalancer or
 | Piece | What it is |
 |---|---|
 | `base/` | namespace (Pod Security `restricted`), service accounts without API token, config maps, `mcp` and `admin` Deployments, ClusterIP Services, PodDisruptionBudgets, NetworkPolicies |
-| `migrate/` | one Job per release with the DDL database role (`node dist/cli/admin.js migrate`) |
+| `migrate/` | one Job per release with the schema owner (`node dist/cli/admin.js release`: migrate, then the per-process privileges) |
 
 ## Per-environment values
 Replace every `REPLACE-*` value in `base/configmaps.yaml` and the `REPLACE:` CIDRs in
@@ -18,11 +18,12 @@ The vault is the cluster's own Secret store. Three Secrets are expected in the n
 
 | Secret | Keys | Read by |
 |---|---|---|
-| `mcp-secrets` | `DATABASE_URL` (DML role), `SANKHYA_USER`, `SANKHYA_PASSWORD`, `AYKO_API_KEY`, `AUDIT_HMAC_KEY`, optional `OTEL_EXPORTER_OTLP_HEADERS` | `mcp` |
-| `admin-secrets` | `DATABASE_URL` (DML role), `ADMIN_OIDC_CLIENT_ID`, `ADMIN_OIDC_CLIENT_SECRET`, `ADMIN_OIDS` and/or `ADMIN_GROUP_IDS`, optional `ENTRA_*` (all four or none) | `admin` |
-| `migrate-secrets` | `DATABASE_URL` (DDL role) | migration Job |
+| `mcp-secrets` | `DATABASE_URL` (`mcp_app`), `SANKHYA_USER`, `SANKHYA_PASSWORD`, `AYKO_API_KEY`, `AUDIT_HMAC_KEY`, optional `OTEL_EXPORTER_OTLP_HEADERS` | `mcp` |
+| `admin-secrets` | `DATABASE_URL` (`admin_app`), `ADMIN_OIDC_CLIENT_ID`, `ADMIN_OIDC_CLIENT_SECRET`, `ADMIN_OIDS` and/or `ADMIN_GROUP_IDS`, optional `ENTRA_*` (all four or none) | `admin` |
+| `migrate-secrets` | `DATABASE_URL` (`mcp_migrator`, the schema owner) | `release` Job |
 
-Use one database role per process. Keep the `mcp` role away from the `admin_*` tables it never needs.
+Each `DATABASE_URL` uses its own login: `mcp_app`, `admin_app` and `mcp_migrator` (the checker enforces it).
+The logins, their privileges and how to provision them are in [`deploy/db/README.md`](../db/README.md).
 
 **Create or rotate one** from an env file kept outside the repository (`chmod 600`, deleted afterwards).
 The checker prints key names only, never values, and refuses a file that is group/other readable,

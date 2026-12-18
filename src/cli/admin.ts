@@ -6,12 +6,17 @@ import { loadEntraConfig } from "../entra/config.js";
 import { DirectoryError, GraphDirectory } from "../entra/directory.js";
 import { EntraSync, SyncGuardError } from "../entra/sync.js";
 import { openPostgres } from "../db/db.js";
+import { applyGrants, provisionRoles } from "../db/access.js";
 import { migrate } from "../db/migrate.js";
 import { adminCatalogOptions, toolCatalog } from "../tools/catalog.js";
 
 const USAGE = `Usage: node dist/cli/admin.js <command> [options]   (needs DATABASE_URL)
 
   migrate
+  grants        (as the schema owner: privileges per process, see src/db/access.ts)
+  release       (migrate + grants: what the deployment Job runs)
+  db-provision  (as a CREATEROLE admin, once: roles for mcp, admin and migrator;
+                 passwords from MCP_APP_PASSWORD, ADMIN_APP_PASSWORD, MIGRATOR_PASSWORD)
   user-add      --tenant T --oid OID --upn UPN [--name NAME]
   profile-save  --name NAME [--description TEXT] --file tools.json
                  tools.json: [{"tool":"sankhya_product_get","fields":["codProd"],"maxRecords":5}]
@@ -64,6 +69,30 @@ async function main(): Promise<void> {
       case "migrate":
         result = { applied: await migrate(db) };
         break;
+      case "grants":
+        result = await applyGrants(db);
+        break;
+      case "release": {
+        // Migrations first, then the privileges for whatever they created.
+        const applied = await migrate(db);
+        result = { applied, ...(await applyGrants(db)) };
+        break;
+      }
+      case "db-provision": {
+        const pw = (name: string): string => {
+          const v = process.env[name];
+          if (!v) throw new AdminError(`Missing ${name} (environment variable).`);
+          return v;
+        };
+        result = {
+          roles: await provisionRoles(db, {
+            mcp: pw("MCP_APP_PASSWORD"),
+            admin: pw("ADMIN_APP_PASSWORD"),
+            migrator: pw("MIGRATOR_PASSWORD"),
+          }),
+        };
+        break;
+      }
       case "user-add":
         result = {
           id: await admin.upsertUser(

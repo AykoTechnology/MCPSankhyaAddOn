@@ -24,6 +24,9 @@ cosign verify ghcr.io/aykotechnology/mcpsankhyaaddon/mcp@sha256:<digest> \
 Implante sempre por digest. Não use tag nem um digest copiado de outra fonte. A promoção para produção
 exige a aprovação do *environment* `production` no GitHub.
 
+## Banco: papéis e privilégios
+O Job de migração roda `release` (migra e aplica os privilégios de cada processo) com o login `mcp_migrator`. Os papéis são criados uma vez por um DBA com `db-provision`, e as senhas são rotacionadas rodando-o de novo; veja `deploy/db/README.md`. Uma tabela nova sem entrada em `ACCESS` (`src/db/access.ts`) faz o `release` falhar de propósito: acrescente a decisão antes de implantar.
+
 ## Voltar atrás
 - Volte as imagens para o digest anterior; o esquema não volta (migrações não se desfazem).
 - Nunca edite uma migração aplicada: acrescente outra.

@@ -130,6 +130,11 @@ describe("kubernetes manifests: hardened pods", () => {
     expect(Object.keys(admin).some((k) => /^(SANKHYA_|AYKO_)/.test(k))).toBe(false);
   });
 
+  it("runs migrations and grants in one release step with the schema owner", () => {
+    const job = migrate.find((x) => x["kind"] === "Job")!;
+    expect(job["spec"].template.spec.containers[0].args).toEqual(["dist/cli/admin.js", "release"]);
+  });
+
   it("pulls images by digest through kustomize, from the right image per process", () => {
     for (const dir of ["base", "migrate"]) {
       const k = parse(readFileSync(join(ROOT, dir, "kustomization.yaml"), "utf8")) as Doc;
