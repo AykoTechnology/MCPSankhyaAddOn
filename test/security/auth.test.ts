@@ -125,6 +125,37 @@ describe("authentication on /mcp (security tests 4-6)", () => {
   });
 });
 
+describe("kill switch (MCP_DISABLED_TOOLS)", () => {
+  const PARTNER = "sankhya_partner_get";
+
+  it("removes a tool for every profile, even a user who holds it, and keeps the others", async () => {
+    const t = await makeAuthApp({ disabledTools: [TOOL] });
+    const u = await t.userWithToken("alice", [
+      { tool: TOOL, fields: ALL },
+      { tool: PARTNER, fields: ["codParc"] },
+    ]);
+    const { rpc } = await serve(t);
+    const list = (await (await rpc(u.token, "tools/list")).json()) as {
+      result: { tools: { name: string }[] };
+    };
+    expect(list.result.tools.map((x) => x.name)).toEqual([PARTNER]);
+
+    const call = await rpc(u.token, "tools/call", {
+      name: TOOL,
+      arguments: { codProd: 5 },
+    });
+    expect(JSON.stringify(await call.json())).toMatch(/not found|unknown|disabled|error/i);
+    expect(t.get).not.toHaveBeenCalled();
+  });
+
+  it("a user whose only tool is switched off gets 403, like a user without a profile", async () => {
+    const t = await makeAuthApp({ disabledTools: [TOOL] });
+    const u = await t.userWithToken("bob", [{ tool: TOOL, fields: ALL }]);
+    const { rpc } = await serve(t);
+    expect((await rpc(u.token, "tools/list")).status).toBe(403);
+  });
+});
+
 describe("profile enforcement (security test 7)", () => {
   it("tools/list and the output schema only expose granted fields", async () => {
     const t = await makeAuthApp();

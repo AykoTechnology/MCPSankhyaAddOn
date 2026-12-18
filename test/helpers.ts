@@ -43,7 +43,11 @@ export const PRODUCT_ROW = { CODPROD: 5, DESCRPROD: "Thing", REFERENCIA: "T-1", 
 
 /** A real embedded PostgreSQL + real auth/admin services, with a fake ERP client. */
 export async function makeAuthApp(
-  options: { sessionOk?: boolean; rows?: Record<string, unknown>[] } = {},
+  options: {
+    sessionOk?: boolean;
+    rows?: Record<string, unknown>[];
+    disabledTools?: string[];
+  } = {},
 ) {
   const db: Db = await openEmbedded();
   await migrate(db);
@@ -55,7 +59,7 @@ export async function makeAuthApp(
   const get = vi.fn(() => Promise.resolve(options.rows ?? [PRODUCT_ROW]));
   const sessionOk = options.sessionOk ?? true;
   const app = {
-    config: testConfig(),
+    config: { ...testConfig(), disabledTools: options.disabledTools ?? [] },
     logger,
     db,
     auth,

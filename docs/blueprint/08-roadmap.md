@@ -19,6 +19,12 @@ de usuário (somente local, `127.0.0.1`).
 
 ## Fase 1 — MVP seguro, Onda 1 (2–3 semanas)
 
+> **Estado:** dividida em **1A** (núcleo: tokens do MCP ligados ao Entra, perfis no PostgreSQL, 8
+> tools, proteções de uso, sincronização com o Entra, telemetria, runbooks e evals) e **1B** (UI de
+> gestão, ADR-0008). A 1A está fechada no repositório; o que falta validar depende de ambiente
+> externo (ver [11](11-fase-1a-status.md#estado-da-fase-1a)). Em relação ao texto abaixo, a
+> autenticação seguiu a ADR-0006: o MCP emite os tokens, vinculados ao usuário do Entra.
+
 - OAuth 2.1 Resource Server: PRM (RFC 9728), validação JWT, escopos; app
   registration no IdP (Dev/UAT).
 - *Framework* `defineTool` com projeção, mascaramento, sanitização, cache, limites.

@@ -56,6 +56,15 @@ const schema = z.object({
   SANKHYA_PASSWORD: z.string().min(1),
   AYKO_API_KEY: z.string().min(1),
   AUDIT_HMAC_KEY: z.string().min(16).optional(),
+  /** Kill switch: comma-separated tool names removed for everyone (needs a restart). */
+  MCP_DISABLED_TOOLS: z.string().default(""),
+  /** Append-only JSON lines file for the audit trail. Unset = audit goes to the app log. */
+  AUDIT_LOG_FILE: z.string().min(1).optional(),
+  /** OTLP/HTTP collector base URL (traces and metrics). Unset = telemetry off. */
+  OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
+  OTEL_SERVICE_NAME: z.string().min(1).default("mcp-sankhya"),
+  OTEL_TRACE_SAMPLE_RATIO: z.coerce.number().min(0).max(1).default(1),
+  OTEL_METRIC_INTERVAL_MS: z.coerce.number().int().min(1000).max(600_000).default(30_000),
 });
 
 export interface EntraConfig {
@@ -93,6 +102,14 @@ export interface AppConfig {
     maxConcurrency: number;
     sessionMaxAgeMs: number;
   };
+  disabledTools: string[];
+  telemetry: {
+    otlpEndpoint: string | undefined;
+    serviceName: string;
+    sampleRatio: number;
+    metricIntervalMs: number;
+    auditLogFile: string | undefined;
+  };
   secrets: { user: string; password: string; apiKey: string; auditHmacKey: string | undefined };
 }
 
@@ -121,6 +138,16 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
   }
   if (e.MCP_DEV_TOKEN !== undefined && !/^mcp_[A-Za-z0-9_-]{43,}$/.test(e.MCP_DEV_TOKEN)) {
     throw new Error("MCP_DEV_TOKEN must look like a token: mcp_ + 43 or more URL-safe characters.");
+  }
+
+  if (e.OTEL_EXPORTER_OTLP_ENDPOINT) {
+    const otlp = new URL(e.OTEL_EXPORTER_OTLP_ENDPOINT);
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(otlp.hostname);
+    if (otlp.protocol !== "https:" && !(e.MCP_ENV === "dev" || loopback)) {
+      throw new Error(
+        "OTEL_EXPORTER_OTLP_ENDPOINT must use https outside MCP_ENV=dev or loopback.",
+      );
+    }
   }
 
   const entra = buildEntra(e);
@@ -152,6 +179,16 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
       timeoutMs: e.SANKHYA_TIMEOUT_MS,
       maxConcurrency: e.SANKHYA_MAX_CONCURRENCY,
       sessionMaxAgeMs: e.SANKHYA_SESSION_MAX_AGE_MS,
+    },
+    disabledTools: e.MCP_DISABLED_TOOLS.split(",")
+      .map((t) => t.trim())
+      .filter(Boolean),
+    telemetry: {
+      otlpEndpoint: e.OTEL_EXPORTER_OTLP_ENDPOINT,
+      serviceName: e.OTEL_SERVICE_NAME,
+      sampleRatio: e.OTEL_TRACE_SAMPLE_RATIO,
+      metricIntervalMs: e.OTEL_METRIC_INTERVAL_MS,
+      auditLogFile: e.AUDIT_LOG_FILE,
     },
     secrets: {
       user: e.SANKHYA_USER,

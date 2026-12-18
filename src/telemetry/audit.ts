@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
+import { type WriteStream, createWriteStream } from "node:fs";
 import type { Logger } from "pino";
 
 export interface AuditEvent {
@@ -8,15 +9,36 @@ export interface AuditEvent {
   records: number;
   bytes: number;
   truncated: boolean;
+  cacheHit?: boolean;
   outcome: "ok" | "error";
   errorCode?: string;
   latencyMs: number;
+  /** Active trace id, to jump from an audit line to its trace ("" when tracing is off). */
+  traceId?: string;
+}
+
+/** Where finished audit lines go. */
+export interface AuditSink {
+  write(line: string): void;
+  close(): Promise<void>;
+}
+
+/**
+ * Append-only file sink (JSON lines, mode 0600). Rotation, retention and immutability belong to
+ * the platform (e.g. a mounted volume shipped to write-once storage), not to the process.
+ */
+export function fileAuditSink(path: string): AuditSink {
+  const stream: WriteStream = createWriteStream(path, { flags: "a", mode: 0o600 });
+  return {
+    write: (line) => void stream.write(`${line}\n`),
+    close: () => new Promise((resolve) => stream.end(resolve)),
+  };
 }
 
 /**
  * Audit trail. Filters are stored only as an HMAC so "who looked up CPF X" can be answered by
- * recomputing the HMAC, without keeping the CPF in logs. Phase 0 writes to the logger; Phase 1
- * moves it to an append-only stream.
+ * recomputing the HMAC, without keeping the CPF anywhere. With a sink the trail is a stream of its
+ * own (never mixed into the application log); without one it falls back to the logger.
  */
 export class Auditor {
   private readonly key: Buffer;
@@ -24,6 +46,7 @@ export class Auditor {
   constructor(
     private readonly logger: Logger,
     hmacKey?: string,
+    private readonly sink?: AuditSink,
   ) {
     if (hmacKey) {
       this.key = Buffer.from(hmacKey);
@@ -42,6 +65,15 @@ export class Auditor {
 
   record(event: AuditEvent): void {
     const { filters, ...rest } = event;
-    this.logger.info({ audit: true, ...rest, filtersHash: this.hashFilters(filters) }, "tool call");
+    const entry = { ts: new Date().toISOString(), ...rest, filtersHash: this.hashFilters(filters) };
+    if (this.sink) {
+      this.sink.write(JSON.stringify(entry));
+      return;
+    }
+    this.logger.info({ audit: true, ...entry }, "tool call");
+  }
+
+  close(): Promise<void> {
+    return this.sink?.close() ?? Promise.resolve();
   }
 }

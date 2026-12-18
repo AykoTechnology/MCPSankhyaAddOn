@@ -1,3 +1,4 @@
+import { observeErpRequest, withSpan } from "../telemetry/instruments.js";
 import {
   BrokenCircuitError,
   CircuitState,
@@ -65,7 +66,17 @@ export class SankhyaClient {
   /** Runs one Get and returns its records. Re-logins at most once when the session expired. */
   get(service: ServiceKey, request: Record<string, unknown>): Promise<SankhyaRecord[]> {
     const serviceName = resolveService(service);
-    return this.run(serviceName, request);
+    const started = Date.now();
+    return withSpan("sankhya.get", { "sankhya.service": serviceName }, async () => {
+      try {
+        const rows = await this.run(serviceName, request);
+        observeErpRequest(serviceName, "ok", Date.now() - started);
+        return rows;
+      } catch (error) {
+        observeErpRequest(serviceName, "error", Date.now() - started);
+        throw error;
+      }
+    });
   }
 
   private async run(

@@ -14,7 +14,9 @@ import { SankhyaClient } from "./sankhya/client.js";
 import { createDispatcher } from "./sankhya/http.js";
 import { SankhyaAuthenticator } from "./sankhya/login.js";
 import { SessionManager } from "./sankhya/session-manager.js";
-import { Auditor } from "./telemetry/audit.js";
+import { Auditor, fileAuditSink } from "./telemetry/audit.js";
+import { registerGauges } from "./telemetry/instruments.js";
+import { startOtel } from "./telemetry/otel.js";
 import { createLogger } from "./telemetry/logger.js";
 import { toolCatalog } from "./tools/catalog.js";
 import type { ToolDeps } from "./tools/framework.js";
@@ -35,6 +37,14 @@ export interface App {
 
 export async function createApp(config: AppConfig = loadConfig()): Promise<App> {
   const logger = createLogger(config.logLevel);
+  const otel = startOtel({
+    endpoint: config.telemetry.otlpEndpoint,
+    serviceName: config.telemetry.serviceName,
+    environment: config.env,
+    sampleRatio: config.telemetry.sampleRatio,
+    metricIntervalMs: config.telemetry.metricIntervalMs,
+  });
+  if (otel.enabled) logger.info("OpenTelemetry export enabled");
 
   const db = config.databaseUrl ? await openPostgres(config.databaseUrl) : await openEmbedded();
   await migrate(db);
@@ -44,6 +54,10 @@ export async function createApp(config: AppConfig = loadConfig()): Promise<App> 
   }
 
   const catalog = toolCatalog();
+  const unknown = config.disabledTools.filter((t) => !catalog.has(t));
+  if (unknown.length > 0) {
+    throw new Error(`MCP_DISABLED_TOOLS names unknown tools: ${unknown.join(", ")}.`);
+  }
   const auth = new AuthService(db, catalog);
   const admin = new AdminService(db, catalog, () => auth.invalidate());
 
@@ -76,7 +90,13 @@ export async function createApp(config: AppConfig = loadConfig()): Promise<App> 
     config.sankhya.sessionMaxAgeMs,
   );
   const client = new SankhyaClient(config, sessions, dispatcher);
-  const auditor = new Auditor(logger, config.secrets.auditHmacKey);
+  const auditor = new Auditor(
+    logger,
+    config.secrets.auditHmacKey,
+    config.telemetry.auditLogFile ? fileAuditSink(config.telemetry.auditLogFile) : undefined,
+  );
+  const cache = new ResultCache({ maxEntries: config.limits.cacheMaxEntries });
+  registerGauges({ circuitState: () => client.circuitState, cacheEntries: () => cache.size });
   return {
     config,
     logger,
@@ -88,7 +108,7 @@ export async function createApp(config: AppConfig = loadConfig()): Promise<App> 
         maxConcurrent: config.limits.maxConcurrent,
         dailyCalls: config.limits.dailyCalls,
       }),
-      cache: new ResultCache({ maxEntries: config.limits.cacheMaxEntries }),
+      cache,
     },
     db,
     auth,
@@ -101,6 +121,8 @@ export async function createApp(config: AppConfig = loadConfig()): Promise<App> 
       await sessions.close();
       await dispatcher.close();
       await db.close();
+      await auditor.close();
+      await otel.shutdown();
     },
   };
 }

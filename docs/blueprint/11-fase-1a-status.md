@@ -100,9 +100,35 @@ o filtro `phone` depende de o add-on casar por outro campo: validar com um núme
   Teste de CI valida a coerência do dataset com os schemas reais; a execução com modelo é manual
   (`prompts/evals-run.md`, critérios e metas em `docs/testing/evals.md`).
 
-## Ainda na Fase 1A
-OpenTelemetry (traces e métricas, auditoria separada) e os runbooks 1–4. Executar as evals com um
-modelo no Quality e registrar o resultado.
+## Fatia 7 — telemetria, auditoria separada, runbooks e fechamento
+- **OpenTelemetry** (traces e métricas, OTLP/HTTP) só liga com `OTEL_EXPORTER_OTLP_ENDPOINT`; https
+  obrigatório fora de dev/loopback. Spans `mcp.tool.call` e `sankhya.get`; métricas de chamadas,
+  latência, registros, bytes, cache, ERP, falhas de autenticação e gauges do breaker e do cache. Os
+  atributos são só operacionais: um teste confirma que nenhum filtro nem conteúdo de registro chega à
+  telemetria. Os instrumentos de métrica são criados de forma tardia (a API devolve no-ops
+  permanentes para um medidor pedido antes do provedor).
+- **Auditoria separada:** `AUDIT_LOG_FILE` (JSON por linha, append-only, 0600), com `ts`, `cacheHit` e
+  `traceId`. O HMAC agora cobre só os **filtros identificadores**; antes cobria a entrada inteira, o
+  que impedia achar "quem consultou o CPF X" quando a chamada trazia `includeContacts`.
+- **Kill switch** `MCP_DISABLED_TOOLS`: remove a tool para todos os perfis (reinício); nome
+  desconhecido impede o boot; usuário sem nenhuma tool restante recebe 403.
+- **Runbooks 1 a 6** em `docs/runbooks/`.
+- **Evals:** 41 casos (meta ≥ 40): mais injeção (contato e ocorrência), privacidade e encadeamento.
+
+## Estado da Fase 1A
+**Fechada no repositório** (código, testes e documentação). O que depende de fora e não foi validado:
+
+| Item | Depende de |
+|---|---|
+| Sincronização com o Entra contra um tenant real (`entra-sync --dry-run`) | Registro do app no Entra (tenant, client id, segredo, GUIDs dos grupos) |
+| Re-rodar W01–W07 no Quality após as últimas correções (oportunidade) e `--opp 3056` | Execução na rede Ayko |
+| Executar as evals com um modelo e registrar o acerto (meta ≥ 90% seleção; 100% recusa/injeção/privacidade) | `prompts/evals-run.md` em agente local conectado ao MCP |
+| Exportar telemetria para um coletor real e montar os alertas | Backend de observabilidade (Grafana/App Insights) |
+| Teste de carga (p95 ≤ 2,5 s com concorrência) | Execução no Quality |
+| Imagem no GHCR | Cobrança do GitHub Actions |
+| Usuário técnico somente leitura e chave de API dedicada; rotação das credenciais usadas até aqui | Time do ERP / add-on |
+| `CODEOWNERS` com o time real | Definição do time no GitHub |
+| Dev nunca executado (ambiente fora do ar) | Dev disponível |
 
 ## Fase 1B
 UI de gestão (ADR-0008).

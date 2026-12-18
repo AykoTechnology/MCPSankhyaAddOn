@@ -1,3 +1,4 @@
+import { observeAuthFailure } from "./telemetry/instruments.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { type App, createApp } from "./app.js";
@@ -93,19 +94,22 @@ export function createHttpServer(app: App): Server {
           const token = bearerToken(req);
           const principal = token ? await app.auth.authenticate(token) : null;
           if (!principal) {
+            observeAuthFailure(token ? "invalid_token" : "missing_token");
             res.setHeader("www-authenticate", 'Bearer realm="mcp-sankhya"');
             rpcError(res, 401, "Authentication required.");
             return;
           }
-          if (principal.grants.size === 0) {
+          // Kill switch (MCP_DISABLED_TOOLS): a tool switched off here is gone for every profile.
+          const grants = new Map(
+            [...principal.grants].filter(([tool]) => !app.config.disabledTools.includes(tool)),
+          );
+          if (grants.size === 0) {
+            observeAuthFailure("no_profile");
             rpcError(res, 403, "No access profile assigned to this user.");
             return;
           }
           const body = await readBody(req);
-          const server = createMcpServer(
-            { ...app.deps, actor: () => principal.userId },
-            principal.grants,
-          );
+          const server = createMcpServer({ ...app.deps, actor: () => principal.userId }, grants);
           const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
           res.on("close", () => {
             void transport.close();

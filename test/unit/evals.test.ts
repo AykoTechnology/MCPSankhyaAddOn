@@ -45,7 +45,7 @@ describe("evaluation dataset (evals/wave1.json)", () => {
     ]) {
       expect(categories.has(c), c).toBe(true);
     }
-    expect(data.cases.length).toBeGreaterThanOrEqual(30);
+    expect(data.cases.length).toBeGreaterThanOrEqual(40);
   });
 
   it("every expected call targets a real tool with arguments its schema accepts", () => {

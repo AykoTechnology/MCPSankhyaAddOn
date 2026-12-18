@@ -8,6 +8,7 @@ import { type ServiceKey, resolveService } from "../sankhya/services.js";
 import { type ResultCache, cacheKey } from "../guards/cache.js";
 import type { UsageLimiter } from "../guards/limits.js";
 import type { Auditor } from "../telemetry/audit.js";
+import { currentTraceId, observeToolCall, withSpan } from "../telemetry/instruments.js";
 import { type Grant, applyMask } from "../policy/grants.js";
 
 export const MAX_RESPONSE_BYTES = 25_600;
@@ -69,6 +70,22 @@ export function checkFilters(input: Record<string, unknown>, rule: FilterRule): 
       `Provide only one filter, not several: ${used.join(", ")}.`,
     );
   }
+}
+
+/**
+ * What the audit trail hashes: only the identifying filter keys the caller actually set. Option
+ * flags (includeContacts, ...) are left out, so "who looked up CPF X" is answered by recomputing
+ * the HMAC of just that filter, whatever else the call asked for.
+ */
+export function auditFilters(
+  input: Record<string, unknown>,
+  rule: FilterRule,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of rule.exactlyOneOf.flat()) {
+    if (isSet(input[key])) out[key] = input[key];
+  }
+  return out;
 }
 
 /** Keeps only granted fields and applies the profile's masks. */
@@ -143,79 +160,110 @@ export function registerTool<S extends z.ZodRawShape, I extends z.ZodRawShape>(
         openWorldHint: false,
       },
     },
-    async (rawInput): Promise<CallToolResult> => {
-      const started = Date.now();
-      let records = 0;
-      let bytes = 0;
-      let truncated = false;
-      try {
-        checkFilters(rawInput, def.filters);
-        const request = def.toRequest(rawInput as z.infer<z.ZodObject<S>>);
-        const actor = deps.actor();
-        // Rate and daily budget are charged on every call, cache hit or not.
-        deps.limits.admit(actor);
+    (rawInput): Promise<CallToolResult> =>
+      withSpan(
+        "mcp.tool.call",
+        { "mcp.tool": def.name, "enduser.pseudo.id": deps.actor() },
+        async (span): Promise<CallToolResult> => {
+          const started = Date.now();
+          let records = 0;
+          let bytes = 0;
+          let truncated = false;
+          let cacheHit: boolean | undefined;
+          const finish = (outcome: "ok" | "error", errorCode?: string): void => {
+            const latencyMs = Date.now() - started;
+            span.setAttributes({
+              "mcp.outcome": outcome,
+              "mcp.records": records,
+              "mcp.bytes": bytes,
+              ...(cacheHit === undefined ? {} : { "mcp.cache.hit": cacheHit }),
+              ...(errorCode ? { "mcp.error_code": errorCode } : {}),
+            });
+            deps.auditor.record({
+              tool: def.name,
+              actor: deps.actor(),
+              filters: auditFilters(rawInput, def.filters),
+              records,
+              bytes,
+              truncated,
+              ...(cacheHit === undefined ? {} : { cacheHit }),
+              outcome,
+              ...(errorCode ? { errorCode } : {}),
+              latencyMs,
+              traceId: currentTraceId(),
+            });
+            observeToolCall({
+              tool: def.name,
+              outcome,
+              ...(errorCode ? { errorCode } : {}),
+              durationMs: latencyMs,
+              records,
+              bytes,
+              ...(cacheHit === undefined ? {} : { cacheHit }),
+            });
+          };
+          try {
+            checkFilters(rawInput, def.filters);
+            const request = def.toRequest(rawInput as z.infer<z.ZodObject<S>>);
+            const actor = deps.actor();
+            // Rate and daily budget are charged on every call, cache hit or not.
+            deps.limits.admit(actor);
 
-        // What is cached is the projection BEFORE the user's grant/masks (see ResultCache), so
-        // one entry serves every profile and restriction runs again on each response.
-        const full = await deps.cache.getOrLoad(cacheKey(def.name, rawInput), def.cacheTtlMs, () =>
-          deps.limits.withSlot(actor, async () => {
-            const rows = await deps.client.get(def.service, request);
-            // Defence in depth: drop credentials/restricted keys before projecting anything.
-            return (stripBlocked(rows) as Record<string, unknown>[]).map((r) =>
-              def.project(r, rawInput as z.infer<z.ZodObject<S>>),
+            // What is cached is the projection BEFORE the user's grant/masks (see ResultCache), so
+            // one entry serves every profile and restriction runs again on each response.
+            let loaded = false;
+            const full = await deps.cache.getOrLoad(
+              cacheKey(def.name, rawInput),
+              def.cacheTtlMs,
+              () =>
+                deps.limits.withSlot(actor, async () => {
+                  loaded = true;
+                  const rows = await deps.client.get(def.service, request);
+                  // Defence in depth: drop credentials/restricted keys before projecting anything.
+                  return (stripBlocked(rows) as Record<string, unknown>[]).map((r) =>
+                    def.project(r, rawInput as z.infer<z.ZodObject<S>>),
+                  );
+                }),
             );
-          }),
-        );
-        const projected = full.map((item) => restrict(item, grant));
-        const total = projected.length;
-        let items = projected.slice(0, maxRecords);
-        truncated = items.length < total;
-        while (items.length > 1 && Buffer.byteLength(JSON.stringify(items)) > MAX_RESPONSE_BYTES) {
-          items = items.slice(0, -1);
-          truncated = true;
-        }
+            cacheHit = def.cacheTtlMs > 0 ? !loaded : undefined;
+            const projected = full.map((item) => restrict(item, grant));
+            const total = projected.length;
+            let items = projected.slice(0, maxRecords);
+            truncated = items.length < total;
+            while (
+              items.length > 1 &&
+              Buffer.byteLength(JSON.stringify(items)) > MAX_RESPONSE_BYTES
+            ) {
+              items = items.slice(0, -1);
+              truncated = true;
+            }
 
-        const structuredContent = {
-          items,
-          total,
-          truncated,
-          source: { service: resolveService(def.service), queriedAt: new Date().toISOString() },
-        };
-        records = items.length;
-        bytes = Buffer.byteLength(JSON.stringify(structuredContent));
-        deps.auditor.record({
-          tool: def.name,
-          actor: deps.actor(),
-          filters: rawInput,
-          records,
-          bytes,
-          truncated,
-          outcome: "ok",
-          latencyMs: Date.now() - started,
-        });
-        const note = truncated ? " Result truncated: refine the filter." : "";
-        return {
-          content: [{ type: "text", text: `${def.summarize(total)}${note}` }],
-          structuredContent,
-        };
-      } catch (error) {
-        const toolError =
-          error instanceof ToolError
-            ? error
-            : new ToolError("ERP_UNAVAILABLE", "Unexpected error while querying the ERP.");
-        deps.auditor.record({
-          tool: def.name,
-          actor: deps.actor(),
-          filters: rawInput,
-          records,
-          bytes,
-          truncated,
-          outcome: "error",
-          errorCode: toolError.code,
-          latencyMs: Date.now() - started,
-        });
-        return errorResult(toolError);
-      }
-    },
+            const structuredContent = {
+              items,
+              total,
+              truncated,
+              source: {
+                service: resolveService(def.service),
+                queriedAt: new Date().toISOString(),
+              },
+            };
+            records = items.length;
+            bytes = Buffer.byteLength(JSON.stringify(structuredContent));
+            finish("ok");
+            const note = truncated ? " Result truncated: refine the filter." : "";
+            return {
+              content: [{ type: "text", text: `${def.summarize(total)}${note}` }],
+              structuredContent,
+            };
+          } catch (error) {
+            const toolError =
+              error instanceof ToolError
+                ? error
+                : new ToolError("ERP_UNAVAILABLE", "Unexpected error while querying the ERP.");
+            finish("error", toolError.code);
+            return errorResult(toolError);
+          }
+        },
+      ),
   );
 }
