@@ -53,3 +53,10 @@ Código em `src/admin/ui/` (processo próprio: `node dist/admin/ui/main.js`; sem
 - Identidade visual: design system AYKO v1.1 (proposto), só com tokens, logotipo oficial em SVG e
   sem relaxar a CSP (só `font-src 'self'`). Fontes licenciadas ficam fora do Git (`ADMIN_FONTS_DIR`).
 
+## Terceira fatia entregue (2026-12-18): papéis e tokens de autoatendimento
+- A UI tem dois papéis: `admin` e `user` (conta Entra sincronizada e ativa). Um usuário só vê e
+  gerencia os próprios tokens; toda rota de administração responde 403 a ele.
+- Tokens continuam sendo emitidos pelo MCP e ligados ao usuário do Entra (ADR-0006): o texto aparece
+  uma única vez na resposta da criação, só o hash é gravado, o administrador **não** cria token para
+  outra pessoa (só revoga) e a revogação é sempre limitada ao dono do token.
+

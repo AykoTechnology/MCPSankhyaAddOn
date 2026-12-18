@@ -53,6 +53,13 @@ Branch `claude/phase-1b-admin-ui`. Decisão: ADR-0008.
   símbolo "A", aprovação da Marca para as derivações de UI e o registro formal da regra de
   assinatura produto + AYKO. A v1.1 está marcada como proposta.
 
+- **Achado em navegador real (corrigido):** com `Referrer-Policy: no-referrer` o Chromium envia
+  `Origin: null` nos formulários `POST`, e a checagem de mesma origem recusava toda gravação
+  (salvar perfil, criar/revogar token, sair). Os testes não pegavam isso porque o cliente de teste
+  define `Origin` à mão. A política agora é `same-origin` (a origem real só vai para o próprio
+  site), fixada por um teste, e conferi no Chromium que criar token, salvar perfil, revogar e sair
+  funcionam. Qualquer mudança de cabeçalho nessa UI deve ser conferida em um navegador de verdade.
+
 ## Próximas fatias
 1. Atribuições a usuários e grupos e desativação.
 3. Tokens (autoatendimento, papel `mcp-user`), com o texto exibido uma única vez.

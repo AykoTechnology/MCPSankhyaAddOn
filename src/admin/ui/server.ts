@@ -26,7 +26,15 @@ import {
   toFormState,
 } from "./profiles.js";
 import { type OidcClient, isAdmin } from "./oidc.js";
-import type { AdminSession, AdminSessions } from "./sessions.js";
+import type { AdminSession, AdminSessions, UiRole } from "./sessions.js";
+import {
+  MAX_TOKEN_FORM_BYTES,
+  type TokenRow,
+  createTokenForm,
+  revealedToken,
+  tokenStatus,
+  tokenTable,
+} from "./tokens.js";
 
 const MAX_FORM_BYTES = 4096;
 const LOGIN_COOKIE_TTL_S = 600;
@@ -112,7 +120,10 @@ export function createAdminUiServer(deps: AdminUiDeps): Server {
         "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY",
-      "referrer-policy": "no-referrer",
+      // Not "no-referrer": with it browsers send `Origin: null` on form POSTs, which the same-origin
+      // check below must (and does) refuse, so every save and the sign-out would fail. "same-origin"
+      // sends the real Origin to this site only and nothing at all to anyone else.
+      "referrer-policy": "same-origin",
       "cross-origin-opener-policy": "same-origin",
       "cross-origin-resource-policy": "same-origin",
       "permissions-policy": "geolocation=(), camera=(), microphone=()",
@@ -183,7 +194,13 @@ export function createAdminUiServer(deps: AdminUiDeps): Server {
     return value ? sessions.lookup(value) : undefined;
   }
 
-  const viewerOf = (s: AdminSession): Viewer => ({ name: s.name, upn: s.upn, csrf: s.csrf });
+  const viewerOf = (s: AdminSession): Viewer => ({
+    name: s.name,
+    upn: s.upn,
+    csrf: s.csrf,
+    role: s.role,
+    canTokens: s.userId !== undefined,
+  });
 
   async function callback(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const clearLogin = cookie(LOGIN, "", 0);
@@ -234,7 +251,18 @@ export function createAdminUiServer(deps: AdminUiDeps): Server {
       fail(401, "Sign-in could not be verified.");
       return;
     }
-    if (!isAdmin(identity, config.admins)) {
+    // Two ways in: an administrator (ADMIN_OIDS / ADMIN_GROUP_IDS), or an active MCP user (an
+    // account the Entra sync created) who may only manage their own tokens. Anyone else is denied.
+    const tenant = (identity.tenantId ?? config.oidc.tenantId)?.toLowerCase();
+    const mcpUser =
+      identity.oid && tenant ? await admin.findUserByOid(tenant, identity.oid) : undefined;
+    const userId = mcpUser?.status === "active" ? mcpUser.id : undefined;
+    const role: UiRole | undefined = isAdmin(identity, config.admins)
+      ? "admin"
+      : userId
+        ? "user"
+        : undefined;
+    if (!role) {
       await admin.recordEvent(
         `ui:${identity.upn}`,
         "ui.login_denied",
@@ -247,20 +275,131 @@ export function createAdminUiServer(deps: AdminUiDeps): Server {
           "Access denied",
           "",
           undefined,
-          '<div class="center"><p>Your account is not allowed to manage this service.</p></div>',
+          '<div class="center"><p>Your account is not allowed to use this service.</p></div>',
         ),
         { "set-cookie": clearLogin },
       );
       return;
     }
-    const session = await sessions.create(identity);
+    const session = await sessions.create(identity, role, userId);
     await admin.recordEvent(`ui:${identity.upn}`, "ui.login", identity.oid ?? identity.subject);
-    redirect(res, "/", {
+    redirect(res, role === "admin" ? "/" : "/tokens", {
       "set-cookie": [
         clearLogin,
         cookie(SESSION, session.cookie, Math.floor(config.session.maxMs / 1000)),
       ],
     });
+  }
+
+  /** Reads a state-changing form once the request is proven to come from this session's own page. */
+  async function guardedForm(
+    req: IncomingMessage,
+    res: ServerResponse,
+    session: AdminSession,
+    active: string,
+    maxBytes: number,
+  ): Promise<URLSearchParams | undefined> {
+    const form = await readForm(req, maxBytes);
+    if (!sameOrigin(req) || !equal(form.get("csrf") ?? "", session.csrf)) {
+      html(res, 403, layout("Forbidden", active, viewerOf(session), "<p>Request rejected.</p>"));
+      return undefined;
+    }
+    return form;
+  }
+
+  const forbidden = (res: ServerResponse, session: AdminSession): void =>
+    html(
+      res,
+      403,
+      layout("Not allowed", "", viewerOf(session), "<p>Your role cannot open this page.</p>"),
+    );
+
+  const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+
+  async function myTokensPage(
+    res: ServerResponse,
+    session: AdminSession,
+    userId: string,
+    extra: { status?: number; error?: string; label?: string; notice?: string } = {},
+  ): Promise<void> {
+    const rows = (await admin.listTokens(userId)) as unknown as TokenRow[];
+    const active = rows.filter((r) => tokenStatus(r, now()) === "active").length;
+    html(
+      res,
+      extra.status ?? 200,
+      layout(
+        "My tokens",
+        "/tokens",
+        viewerOf(session),
+        `${extra.notice ? `<p class="notice ok" role="status">${esc(extra.notice)}</p>` : ""}
+<p class="muted">Tokens let your assistant call the MCP server as you, with exactly the access your profiles give you. Each token is shown once, when you create it.</p>
+${tokenTable(session.csrf, rows, (id) => `/tokens/${id}/revoke`, now())}
+<h2>Create a token</h2>
+${createTokenForm(session.csrf, active, extra.label, extra.error)}`,
+      ),
+    );
+  }
+
+  async function createMyToken(
+    req: IncomingMessage,
+    res: ServerResponse,
+    session: AdminSession,
+    userId: string,
+  ): Promise<void> {
+    const form = await guardedForm(req, res, session, "/tokens", MAX_TOKEN_FORM_BYTES);
+    if (!form) return;
+    const label = (form.get("label") ?? "").trim();
+    const rawDays = (form.get("days") ?? "").trim();
+    if (!/^\d{1,3}$/.test(rawDays)) {
+      await myTokensPage(res, session, userId, {
+        status: 400,
+        error: "Days must be a whole number.",
+        label,
+      });
+      return;
+    }
+    try {
+      const created = await admin.createToken(userId, label, Number(rawDays), `ui:${session.upn}`);
+      // The only place the plaintext exists: this response. Never a redirect, a URL or a log line.
+      html(
+        res,
+        200,
+        layout(
+          "Token created",
+          "/tokens",
+          viewerOf(session),
+          revealedToken(created.token, label, created.expiresAt),
+        ),
+      );
+    } catch (error) {
+      if (!(error instanceof AdminError)) throw error;
+      await myTokensPage(res, session, userId, { status: 400, error: error.message, label });
+    }
+  }
+
+  async function revokeToken(
+    req: IncomingMessage,
+    res: ServerResponse,
+    session: AdminSession,
+    owner: string,
+    tokenId: string,
+    by: "self" | "admin",
+  ): Promise<void> {
+    const form = await guardedForm(
+      req,
+      res,
+      session,
+      by === "self" ? "/tokens" : "/users",
+      MAX_TOKEN_FORM_BYTES,
+    );
+    if (!form) return;
+    const done = await admin.revokeUserToken(owner, tokenId, `ui:${session.upn}`, by);
+    if (!done) {
+      // Same answer for "not yours", "already revoked" and "does not exist": nothing to enumerate.
+      html(res, 404, layout("Not found", "", viewerOf(session), "<p>There is no such token.</p>"));
+      return;
+    }
+    redirect(res, by === "self" ? "/tokens?revoked=1" : `/users/${owner}?revoked=1`);
   }
 
   async function saveProfile(
@@ -269,11 +408,8 @@ export function createAdminUiServer(deps: AdminUiDeps): Server {
     session: AdminSession,
   ): Promise<void> {
     const viewer = viewerOf(session);
-    const form = await readForm(req, MAX_PROFILE_FORM_BYTES);
-    if (!sameOrigin(req) || !equal(form.get("csrf") ?? "", session.csrf)) {
-      html(res, 403, layout("Forbidden", "/profiles", viewer, "<p>Request rejected.</p>"));
-      return;
-    }
+    const form = await guardedForm(req, res, session, "/profiles", MAX_PROFILE_FORM_BYTES);
+    if (!form) return;
     let parsed;
     try {
       parsed = parseProfileForm(form);
@@ -400,23 +536,75 @@ export function createAdminUiServer(deps: AdminUiDeps): Server {
       return;
     }
 
-    // Everything below needs a signed-in admin. The only state-changing page route is POST /profiles.
-    const isSave = method === "POST" && path === "/profiles";
-    if (method !== "GET" && !isSave) {
+    // Everything below needs a session. State-changing page routes are an explicit list; any other
+    // verb or path is refused before the session is even looked at.
+    const post =
+      method === "POST"
+        ? (/^\/(profiles|tokens)$/.exec(path) ??
+          new RegExp(`^/tokens/(${UUID})/revoke$`).exec(path) ??
+          new RegExp(`^/users/(${UUID})/tokens/(${UUID})/revoke$`).exec(path) ??
+          new RegExp(`^/users/(${UUID})/revoke-all$`).exec(path))
+        : null;
+    if (method !== "GET" && !post) {
       res.writeHead(405, headers("text/plain; charset=utf-8", { allow: "GET" }));
       res.end("method not allowed");
       return;
     }
     const session = await currentSession(req);
     if (!session) {
-      if (isSave) notice(res, 401, "Signed out", "Your session has ended. Sign in again.");
+      if (post) notice(res, 401, "Signed out", "Your session has ended. Sign in again.");
       else redirect(res, "/auth/login");
       return;
     }
     const viewer = viewerOf(session);
 
-    if (isSave) {
-      await saveProfile(req, res, session);
+    if (post) {
+      const isAdminRole = session.role === "admin";
+      if (path === "/profiles") {
+        if (!isAdminRole) forbidden(res, session);
+        else await saveProfile(req, res, session);
+      } else if (path === "/tokens") {
+        if (!session.userId) forbidden(res, session);
+        else await createMyToken(req, res, session, session.userId);
+      } else if (path.startsWith("/tokens/")) {
+        if (!session.userId) forbidden(res, session);
+        else await revokeToken(req, res, session, session.userId, post[1] as string, "self");
+      } else if (!isAdminRole) {
+        forbidden(res, session);
+      } else if (path.endsWith("/revoke-all")) {
+        const form = await guardedForm(req, res, session, "/users", MAX_TOKEN_FORM_BYTES);
+        if (!form) return;
+        await admin.revokeAllTokens(post[1] as string, `ui:${session.upn}`);
+        redirect(res, `/users/${post[1] as string}?revoked=1`);
+      } else {
+        await revokeToken(req, res, session, post[1] as string, post[2] as string, "admin");
+      }
+      return;
+    }
+
+    // Reading pages: "My tokens" for anyone with an MCP user, everything else for admins only.
+    if (path === "/tokens") {
+      if (!session.userId) {
+        html(
+          res,
+          200,
+          layout(
+            "My tokens",
+            "/tokens",
+            viewer,
+            '<p class="notice">Your account is not an MCP user yet: it appears here after the directory sync includes you.</p>',
+          ),
+        );
+        return;
+      }
+      await myTokensPage(res, session, session.userId, {
+        ...(url.searchParams.get("revoked") === "1" ? { notice: "Token revoked." } : {}),
+      });
+      return;
+    }
+    if (session.role !== "admin") {
+      if (path === "/") redirect(res, "/tokens");
+      else forbidden(res, session);
       return;
     }
 
@@ -432,7 +620,7 @@ export function createAdminUiServer(deps: AdminUiDeps): Server {
           "/",
           viewer,
           `<div class="cards">${card("Users", o["users"])}${card("Active users", o["active_users"])}${card("Profiles", o["profiles"])}${card("Active tokens", o["active_tokens"])}</div>
-<p class="muted">Signed in as ${esc(session.upn)}. Profiles can be edited here; assignments and tokens arrive next.</p>`,
+<p class="muted">Signed in as ${esc(session.upn)}. Profiles are edited here; assigning them to users and groups arrives next.</p>`,
         ),
       );
       return;
@@ -461,6 +649,10 @@ ${richTable(
     p.via === "group" ? "through a group" : "directly",
   ]),
 )}
+<h2>Tokens</h2>
+${url.searchParams.get("revoked") === "1" ? '<p class="notice ok" role="status">Token revoked.</p>' : ""}
+${tokenTable(session.csrf, (await admin.listTokens(access.id)) as unknown as TokenRow[], (id) => `/users/${access.id}/tokens/${id}/revoke`, now())}
+<form method="post" action="/users/${esc(access.id)}/revoke-all"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button type="submit" class="btn">Revoke all tokens of this user</button></form>
 <h2>Effective access</h2>
 <p class="muted">What this user receives on /mcp right now: the union of fields, the smallest record limit and the strictest mask.</p>
 ${accessTable(access.grants)}

@@ -27,13 +27,23 @@ export interface Viewer {
   name: string;
   upn: string;
   csrf: string;
+  role: "admin" | "user";
+  /** Has an active MCP user, so "My tokens" applies. */
+  canTokens: boolean;
 }
 
-const NAV: readonly { href: string; label: string }[] = [
-  { href: "/", label: "Overview" },
-  { href: "/users", label: "Users" },
-  { href: "/profiles", label: "Profiles" },
-];
+function navFor(viewer: Viewer): readonly { href: string; label: string }[] {
+  return [
+    ...(viewer.role === "admin"
+      ? [
+          { href: "/", label: "Overview" },
+          { href: "/users", label: "Users" },
+          { href: "/profiles", label: "Profiles" },
+        ]
+      : []),
+    ...(viewer.canTokens ? [{ href: "/tokens", label: "My tokens" }] : []),
+  ];
+}
 
 export function layout(
   title: string,
@@ -42,10 +52,12 @@ export function layout(
   body: string,
 ): string {
   const nav = viewer
-    ? `<nav aria-label="Main">${NAV.map(
-        (n) =>
-          `<a href="${n.href}"${n.href === active || (n.href !== "/" && active.startsWith(`${n.href}/`)) ? ' aria-current="page"' : ""}>${esc(n.label)}</a>`,
-      ).join("")}</nav>
+    ? `<nav aria-label="Main">${navFor(viewer)
+        .map(
+          (n) =>
+            `<a href="${n.href}"${n.href === active || (n.href !== "/" && active.startsWith(`${n.href}/`)) ? ' aria-current="page"' : ""}>${esc(n.label)}</a>`,
+        )
+        .join("")}</nav>
       <form class="signout" method="post" action="/auth/logout">
         <input type="hidden" name="csrf" value="${esc(viewer.csrf)}">
         <span>${esc(viewer.name || viewer.upn)}</span>
@@ -178,6 +190,7 @@ fieldset.tool legend { font: 600 var(--font-body-size)/1.3 var(--font-mono); col
 code + .tag, .tag + .tag { margin-left: var(--space-2); }
 .col input[type="checkbox"] { width: 1.1rem; height: 1.1rem; accent-color: var(--color-action-primary); }
 .col code, code { font: var(--font-mono-weight) var(--font-mono-size)/var(--font-mono-line-height) var(--font-mono); color: var(--color-text-primary); }
+.secret { display: block; padding: var(--space-4); background: var(--color-bg-raised); border: 1px solid var(--color-border-selected); border-radius: var(--radius-md); word-break: break-all; user-select: all; font-size: var(--font-body-size); }
 .col .doc { grid-column: 2 / 4; font-size: var(--font-caption-size); color: var(--color-text-secondary); }
 .limit { display: flex; align-items: center; gap: var(--space-3); border-top: 1px solid var(--color-border-subtle); padding-top: var(--space-3); }
 .limit label { margin: 0; }

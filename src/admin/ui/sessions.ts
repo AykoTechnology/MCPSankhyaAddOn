@@ -8,11 +8,16 @@ const TOUCH_EVERY_MS = 60_000;
 const sha256 = (value: string): string => createHash("sha256").update(value).digest("hex");
 const random = (): string => randomBytes(32).toString("base64url");
 
+export type UiRole = "admin" | "user";
+
 export interface AdminSession {
   subject: string;
   upn: string;
   name: string;
   csrf: string;
+  role: UiRole;
+  /** The MCP user behind the session (an active, synced account), when there is one. */
+  userId: string | undefined;
 }
 
 interface Limits {
@@ -58,14 +63,18 @@ export class AdminSessions {
   }
 
   /** A fresh id on every sign-in: nothing that existed before login survives it. */
-  async create(identity: OidcIdentity): Promise<{ cookie: string; csrf: string }> {
+  async create(
+    identity: OidcIdentity,
+    role: UiRole = "admin",
+    userId?: string,
+  ): Promise<{ cookie: string; csrf: string }> {
     const cookie = random();
     const csrf = random();
     const now = this.now();
     await this.db.query(
       `insert into admin_sessions
-         (id_hash, subject, oid, upn, display_name, csrf, created_at, last_seen_at, expires_at)
-       values ($1, $2, $3, $4, $5, $6, $7, $7, $8)`,
+         (id_hash, subject, oid, upn, display_name, csrf, created_at, last_seen_at, expires_at, role, user_id)
+       values ($1, $2, $3, $4, $5, $6, $7, $7, $8, $9, $10)`,
       [
         sha256(cookie),
         identity.subject,
@@ -75,6 +84,8 @@ export class AdminSessions {
         csrf,
         this.at(now),
         this.at(now + this.limits.maxMs),
+        role,
+        userId ?? null,
       ],
     );
     return { cookie, csrf };
@@ -88,9 +99,14 @@ export class AdminSessions {
       csrf: string;
       last_seen_at: Date | string;
       expires_at: Date | string;
+      role: UiRole;
+      user_id: string | null;
+      user_status: string | null;
     }>(
-      `select subject, upn, display_name, csrf, last_seen_at, expires_at
-         from admin_sessions where id_hash = $1`,
+      `select s.subject, s.upn, s.display_name, s.csrf, s.last_seen_at, s.expires_at,
+              s.role, s.user_id, u.status as user_status
+         from admin_sessions s left join users u on u.id = s.user_id
+        where s.id_hash = $1`,
       [sha256(cookie)],
     );
     const row = rows[0];
@@ -107,7 +123,21 @@ export class AdminSessions {
         this.at(now),
       ]);
     }
-    return { subject: row.subject, upn: row.upn, name: row.display_name ?? "", csrf: row.csrf };
+    // A disabled account loses the UI at once; an admin whose user row is disabled keeps the admin
+    // role but no longer has "my tokens".
+    const active = row.user_id !== null && row.user_status === "active";
+    if (row.role === "user" && !active) {
+      await this.destroy(cookie);
+      return undefined;
+    }
+    return {
+      subject: row.subject,
+      upn: row.upn,
+      name: row.display_name ?? "",
+      csrf: row.csrf,
+      role: row.role,
+      userId: active ? (row.user_id ?? undefined) : undefined,
+    };
   }
 
   async destroy(cookie: string): Promise<void> {

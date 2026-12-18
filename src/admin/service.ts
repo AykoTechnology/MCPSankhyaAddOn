@@ -11,6 +11,9 @@ import { loadGrantRows } from "../policy/store.js";
 
 export class AdminError extends Error {}
 
+/** Active (not revoked, not expired) tokens one user may hold at the same time. */
+export const MAX_ACTIVE_TOKENS = 5;
+
 export interface ProfileToolInput {
   tool: string;
   fields: string[];
@@ -328,6 +331,17 @@ export class AdminService {
     );
     if (user[0]?.status !== "active") throw new AdminError("User not found or disabled.");
 
+    const active = await this.db.query<{ n: number }>(
+      `select count(*)::int as n from tokens
+        where user_id::text = $1 and revoked_at is null and expires_at > now()`,
+      [userId],
+    );
+    if ((active[0]?.n ?? 0) >= MAX_ACTIVE_TOKENS) {
+      throw new AdminError(
+        `At most ${String(MAX_ACTIVE_TOKENS)} active tokens per user: revoke one first.`,
+      );
+    }
+
     const token = generateToken();
     const rows = await this.db.query<{ id: string; expires_at: string }>(
       `insert into tokens (user_id, label, prefix, token_hash, expires_at, created_by)
@@ -348,6 +362,39 @@ export class AdminService {
     await this.audit(actor, "token.revoke", tokenId);
     this.onChange();
     return rows.length > 0;
+  }
+
+  /**
+   * Revokes a token only if it belongs to `userId`, so a token id taken from anywhere else (another
+   * user, a guessed uuid) can never be revoked through someone else's page or session.
+   */
+  async revokeUserToken(
+    userId: string,
+    tokenId: string,
+    actor: string,
+    by: "self" | "admin",
+  ): Promise<boolean> {
+    const rows = await this.db.query(
+      `update tokens set revoked_at = now()
+        where id::text = $1 and user_id::text = $2 and revoked_at is null returning id`,
+      [tokenId, userId],
+    );
+    if (rows.length === 0) return false;
+    await this.audit(actor, "token.revoke", tokenId, { userId, by });
+    this.onChange();
+    return true;
+  }
+
+  /** The MCP user for an Entra account, if the directory sync created one. */
+  async findUserByOid(
+    tenantId: string,
+    oid: string,
+  ): Promise<{ id: string; status: string } | undefined> {
+    const rows = await this.db.query<{ id: string; status: string }>(
+      "select id, status from users where tenant_id = $1 and entra_oid = $2",
+      [tenantId, oid],
+    );
+    return rows[0];
   }
 
   async revokeAllTokens(userId: string, actor: string): Promise<number> {

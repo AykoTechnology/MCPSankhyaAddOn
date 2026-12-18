@@ -106,6 +106,15 @@ create table admin_sessions (
 create index admin_sessions_expires_idx on admin_sessions (expires_at);
 `,
   },
+  {
+    id: "004_admin_ui_roles",
+    sql: `
+-- Roles of the management UI: 'admin' (manage profiles/users) and 'user' (own tokens only).
+-- user_id links the session to the MCP user (a synced Entra account) when there is one.
+alter table admin_sessions add column role text not null default 'admin' check (role in ('admin', 'user'));
+alter table admin_sessions add column user_id uuid references users (id) on delete cascade;
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<string[]> {

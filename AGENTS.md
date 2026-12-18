@@ -41,3 +41,4 @@ Separate process from `/mcp`, server-rendered, no inline script or style (the CS
 dynamic value through `esc()`, every state-changing route behind a session, a same-origin `Origin` and
 the per-session CSRF token. `scripts/dev-oidc.mjs` signs anybody in with no password: development and
 tests only, loopback only, never deployed. Changes here need the admin UI security tests updated.
+Keep `Referrer-Policy: same-origin`: under `no-referrer` browsers send `Origin: null` on form POSTs and every state-changing click is refused. Check header or form changes in a real browser, not only with the test client.

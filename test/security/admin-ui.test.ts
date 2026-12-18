@@ -451,7 +451,9 @@ describe("pages and headers", () => {
       expect(r.headers.get("cache-control"), path).toBe(
         path.startsWith("/assets/") ? "private, max-age=3600" : "no-store",
       );
-      expect(r.headers.get("referrer-policy")).toBe("no-referrer");
+      // Must stay "same-origin": a real browser sends `Origin: null` on form POSTs under "no-referrer",
+      // and the same-origin check would then refuse every save, token and sign-out click.
+      expect(r.headers.get("referrer-policy")).toBe("same-origin");
       expect(r.headers.get("x-frame-options")).toBe("DENY");
     }
   });
@@ -883,5 +885,296 @@ describe("brand assets and fonts", () => {
     ]) {
       expect((await b.request(`${s.base}${path}`)).status, path).not.toBe(200);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Roles and token self-service (phase 1B, slice 3)
+// ---------------------------------------------------------------------------------------------
+
+import { hashToken } from "../../src/auth/tokens.js";
+import { MAX_ACTIVE_TOKENS } from "../../src/admin/service.js";
+
+describe("roles and tokens", () => {
+  const CAROL = { oid: OTHER_OID, upn: "carol@example.com", name: "Carol" };
+
+  /** A synced, active MCP user who is NOT an administrator, signed in. */
+  async function asUser(over: { status?: "active" | "disabled" } = {}) {
+    const s = await setup({ identity: CAROL });
+    const userId = await s.admin.upsertUser(
+      { tenantId: TENANT, oid: OTHER_OID, upn: CAROL.upn, displayName: CAROL.name },
+      "test",
+    );
+    if (over.status === "disabled") await s.admin.setUserStatus(userId, "disabled", "test");
+    const b = new Browser();
+    const cb = await signIn(b, s);
+    return { s, b, userId, cb, ...page(s, b) };
+  }
+
+  function page(s: Setup, b: Browser) {
+    const csrfOf = async (path: string): Promise<string> => {
+      const html = await text(await b.request(`${s.base}${path}`));
+      return /name="csrf" value="([^"]+)"/.exec(html)?.[1] as string;
+    };
+    const post = async (
+      path: string,
+      fields: Record<string, string>,
+      csrf: string | null,
+      headers: Record<string, string> = { origin: s.base },
+    ) => {
+      const body = new URLSearchParams(csrf === null ? fields : { csrf, ...fields });
+      return b.request(`${s.base}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
+        body: body.toString(),
+      });
+    };
+    return { csrfOf, post };
+  }
+
+  const activeTokens = async (s: Setup, userId: string): Promise<number> =>
+    (
+      await s.db.query<{ n: number }>(
+        "select count(*)::int as n from tokens where user_id::text = $1 and revoked_at is null",
+        [userId],
+      )
+    )[0]?.n ?? 0;
+
+  it("lets an active MCP user in, with their tokens as the only page", async () => {
+    const { s, b, cb, csrfOf, post } = await asUser();
+    expect(cb.status).toBe(302);
+    expect(cb.headers.get("location")).toBe("/tokens");
+    expect((await b.request(`${s.base}/tokens`)).status).toBe(200);
+    expect(await text(await b.request(`${s.base}/tokens`))).not.toContain('href="/profiles"');
+
+    const home = await b.request(`${s.base}/`);
+    expect(home.status).toBe(302);
+    expect(home.headers.get("location")).toBe("/tokens");
+    for (const path of ["/users", "/profiles", "/profiles/_new", "/profiles/some-profile"]) {
+      expect((await b.request(`${s.base}${path}`)).status, path).toBe(403);
+    }
+    // ...and they cannot save a profile or revoke other people's tokens by posting directly.
+    const csrf = await csrfOf("/tokens");
+    const save = await post(
+      "/profiles",
+      { name: "mine", mode: "new", f: `${PRODUCT}|codProd` },
+      csrf,
+    );
+    expect(save.status).toBe(403);
+    expect(await s.db.query("select 1 from profiles")).toHaveLength(0);
+    const rev = await post(
+      `/users/${"1".repeat(8)}-1111-1111-1111-${"1".repeat(12)}/revoke-all`,
+      {},
+      csrf,
+    );
+    expect(rev.status).toBe(403);
+  });
+
+  it("denies an account that is not an active MCP user, and drops a session when the user is disabled", async () => {
+    const off = await asUser({ status: "disabled" });
+    expect(off.cb.status).toBe(403);
+    expect(off.b.cookie(off.s.base, "mcp_admin_session")).toBeUndefined();
+
+    const on = await asUser();
+    expect((await on.b.request(`${on.s.base}/tokens`)).status).toBe(200);
+    await on.s.admin.setUserStatus(on.userId, "disabled", "test");
+    const after = await on.b.request(`${on.s.base}/tokens`);
+    expect(after.status).toBe(302);
+    expect(after.headers.get("location")).toBe("/auth/login");
+  });
+
+  it("shows a new token exactly once and stores only its hash", async () => {
+    const { s, b, userId, csrfOf, post } = await asUser();
+    const csrf = await csrfOf("/tokens");
+    const r = await post("/tokens", { label: "second brain", days: "30" }, csrf);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("cache-control")).toBe("no-store");
+    const html = await text(r);
+    const token = /<code class="secret" id="token">(mcp_[A-Za-z0-9_-]+)<\/code>/.exec(html)?.[1];
+    expect(token).toBeTruthy();
+
+    // Only the hash exists server-side; the plaintext is in no table, audit row or log line.
+    const stored = await s.db.query<{ token_hash: string }>(
+      "select token_hash from tokens where user_id::text = $1",
+      [userId],
+    );
+    expect(stored).toEqual([{ token_hash: hashToken(token as string) }]);
+    const everything =
+      JSON.stringify(await s.db.query("select * from audit_log")) +
+      JSON.stringify(await s.db.query("select * from tokens")) +
+      s.logs.join("\n");
+    expect(everything).not.toContain(token as string);
+    const audit = await s.db.query<{ actor: string; detail: { label?: string } }>(
+      "select actor, detail from audit_log where action = 'token.create'",
+    );
+    expect(audit).toHaveLength(1);
+    expect(audit[0]?.actor).toBe("ui:carol@example.com");
+
+    // Reloading the page never shows it again (only its short prefix).
+    const list = await text(await b.request(`${s.base}/tokens`));
+    expect(list).not.toContain(token as string);
+    expect(list).toContain("second brain");
+    expect(list).toContain((token as string).slice(0, 8));
+  });
+
+  it("requires the session token and a same-origin request to create or revoke", async () => {
+    const { s, userId, csrfOf, post } = await asUser();
+    const csrf = await csrfOf("/tokens");
+    const ok = await post("/tokens", { label: "keep", days: "30" }, csrf);
+    expect(ok.status).toBe(200);
+    const [row] = await s.db.query<{ id: string }>("select id from tokens");
+    const attempts = [
+      await post("/tokens", { label: "x", days: "30" }, null),
+      await post("/tokens", { label: "x", days: "30" }, "wrong"),
+      await post("/tokens", { label: "x", days: "30" }, csrf, { origin: "https://evil.example" }),
+      await post("/tokens", { label: "x", days: "30" }, csrf, {}),
+      await post(`/tokens/${row?.id}/revoke`, {}, null),
+      await post(`/tokens/${row?.id}/revoke`, {}, "wrong"),
+      await post(`/tokens/${row?.id}/revoke`, {}, csrf, { origin: "https://evil.example" }),
+    ];
+    for (const r of attempts) expect(r.status).toBe(403);
+    expect(await activeTokens(s, userId)).toBe(1); // nothing created, nothing revoked
+  });
+
+  it("validates the label and lifetime and caps the active tokens", async () => {
+    const { s, userId, csrfOf, post } = await asUser();
+    const csrf = await csrfOf("/tokens");
+    const bad: Record<string, string>[] = [
+      { label: "x", days: "0" },
+      { label: "x", days: "91" },
+      { label: "x", days: "abc" },
+      { label: "x", days: "" },
+      { label: "x", days: "-5" },
+      { label: "", days: "30" },
+      { label: "   ", days: "30" },
+      { label: "a".repeat(81), days: "30" },
+    ];
+    for (const fields of bad)
+      expect((await post("/tokens", fields, csrf)).status, JSON.stringify(fields)).toBe(400);
+    expect(await activeTokens(s, userId)).toBe(0);
+
+    for (let i = 0; i < MAX_ACTIVE_TOKENS; i += 1) {
+      expect((await post("/tokens", { label: `t${String(i)}`, days: "7" }, csrf)).status).toBe(200);
+    }
+    const over = await post("/tokens", { label: "one too many", days: "7" }, csrf);
+    expect(over.status).toBe(400);
+    expect(await text(over)).toContain("At most");
+    expect(await activeTokens(s, userId)).toBe(MAX_ACTIVE_TOKENS);
+  });
+
+  it("never lets one user revoke another user's token (IDOR), by id or by guess", async () => {
+    const { s, userId, csrfOf, post } = await asUser();
+    const other = await s.admin.upsertUser(
+      { tenantId: TENANT, oid: "55555555-5555-5555-5555-555555555555", upn: "dave@example.com" },
+      "test",
+    );
+    const theirs = await s.admin.createToken(other, "dave", 30, "test");
+    const csrf = await csrfOf("/tokens");
+
+    const steal = await post(`/tokens/${theirs.id}/revoke`, {}, csrf);
+    expect(steal.status).toBe(404);
+    const guess = await post(
+      `/tokens/${"9".repeat(8)}-9999-9999-9999-${"9".repeat(12)}/revoke`,
+      {},
+      csrf,
+    );
+    expect(guess.status).toBe(404);
+    expect(await activeTokens(s, other)).toBe(1);
+
+    // The same answer for "not yours" and "does not exist": nothing to enumerate.
+    expect(await text(steal)).toBe(await text(guess));
+
+    // Their own token can be revoked, once.
+    await post("/tokens", { label: "mine", days: "30" }, csrf);
+    const [mine] = await s.db.query<{ id: string }>(
+      "select id from tokens where user_id::text = $1",
+      [userId],
+    );
+    expect((await post(`/tokens/${mine?.id}/revoke`, {}, csrf)).status).toBe(302);
+    expect(await activeTokens(s, userId)).toBe(0);
+    expect((await post(`/tokens/${mine?.id}/revoke`, {}, csrf)).status).toBe(404);
+    const audit = await s.db.query<{ detail: { by?: string } }>(
+      "select detail from audit_log where action = 'token.revoke'",
+    );
+    expect(audit.map((a) => a.detail.by)).toEqual(["self"]);
+  });
+
+  it("gives administrators the revoke controls on a user, bound to that user", async () => {
+    const s = await setup();
+    const b = new Browser();
+    await signIn(b, s);
+    const { csrfOf, post } = page(s, b);
+    const u1 = await s.admin.upsertUser(
+      { tenantId: TENANT, oid: OTHER_OID, upn: "carol@example.com" },
+      "test",
+    );
+    const u2 = await s.admin.upsertUser(
+      { tenantId: TENANT, oid: "55555555-5555-5555-5555-555555555555", upn: "dave@example.com" },
+      "test",
+    );
+    const t1 = await s.admin.createToken(u1, "carol laptop", 30, "test");
+    const t2 = await s.admin.createToken(u2, "dave laptop", 30, "test");
+
+    const detail = await text(await b.request(`${s.base}/users/${u1}`));
+    expect(detail).toContain("carol laptop");
+    expect(detail).not.toContain("dave laptop");
+    expect(detail).not.toContain(t1.token);
+    const csrf = await csrfOf(`/users/${u1}`);
+
+    // Wrong owner in the path: the token is not touched.
+    expect((await post(`/users/${u1}/tokens/${t2.id}/revoke`, {}, csrf)).status).toBe(404);
+    expect(await activeTokens(s, u2)).toBe(1);
+    expect((await post(`/users/${u1}/tokens/${t1.id}/revoke`, {}, null)).status).toBe(403);
+    expect((await post(`/users/${u1}/tokens/${t1.id}/revoke`, {}, csrf)).status).toBe(302);
+    expect(await activeTokens(s, u1)).toBe(0);
+
+    await s.admin.createToken(u2, "second", 30, "test");
+    expect((await post(`/users/${u2}/revoke-all`, {}, null)).status).toBe(403);
+    expect(await activeTokens(s, u2)).toBe(2);
+    expect((await post(`/users/${u2}/revoke-all`, {}, csrf)).status).toBe(302);
+    expect(await activeTokens(s, u2)).toBe(0);
+    const audit = await s.db.query<{ actor: string; action: string }>(
+      "select actor, action from audit_log where action like 'token.revoke%' order by id",
+    );
+    expect(audit.map((a) => a.action)).toEqual(["token.revoke", "token.revoke_all"]);
+    expect(audit.every((a) => a.actor === "ui:ana.admin@example.com")).toBe(true);
+  });
+
+  it("does not let an administrator mint a token for someone else, nor without an MCP user", async () => {
+    const s = await setup();
+    const b = new Browser();
+    await signIn(b, s);
+    const { csrfOf, post } = page(s, b);
+    const csrf = await csrfOf("/profiles/_new");
+    // An admin who is not a synced MCP user has no "my tokens": the page explains, the POST is refused.
+    const view = await text(await b.request(`${s.base}/tokens`));
+    expect(view).toContain("not an MCP user yet");
+    expect((await post("/tokens", { label: "x", days: "30" }, csrf)).status).toBe(403);
+    expect(await s.db.query("select 1 from tokens")).toHaveLength(0);
+    // There is no route that creates a token for another user.
+    const someone = await s.admin.upsertUser(
+      { tenantId: TENANT, oid: OTHER_OID, upn: "carol@example.com" },
+      "test",
+    );
+    for (const path of [`/users/${someone}/tokens`, `/users/${someone}/create-token`]) {
+      expect((await post(path, { label: "x", days: "30" }, csrf)).status, path).toBe(405);
+    }
+    expect(await s.db.query("select 1 from tokens")).toHaveLength(0);
+  });
+
+  it("gives an administrator who is also an MCP user their own tokens too", async () => {
+    const s = await setup();
+    await s.admin.upsertUser(
+      { tenantId: TENANT, oid: ADMIN_OID, upn: "ana.admin@example.com" },
+      "test",
+    );
+    const b = new Browser();
+    const cb = await signIn(b, s);
+    expect(cb.headers.get("location")).toBe("/"); // admins still land on the overview
+    const { csrfOf, post } = page(s, b);
+    const csrf = await csrfOf("/tokens");
+    expect((await post("/tokens", { label: "admin laptop", days: "7" }, csrf)).status).toBe(200);
+    expect(await text(await b.request(`${s.base}/tokens`))).toContain("admin laptop");
+    expect(await text(await b.request(`${s.base}/`))).toContain('href="/tokens"');
   });
 });
