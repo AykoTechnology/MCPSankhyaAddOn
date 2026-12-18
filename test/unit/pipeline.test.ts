@@ -16,6 +16,12 @@ const index = (job: string, needle: string): number =>
   steps(job).findIndex((s) => JSON.stringify(s).includes(needle));
 
 describe("release pipeline", () => {
+  it("installs helm in the verify job, so the chart is rendered by the tests and not skipped", () => {
+    const names = steps("verify").map((s) => String(s["uses"] ?? ""));
+    expect(names.some((u) => u.startsWith("azure/setup-helm"))).toBe(true);
+    expect(index("verify", "azure/setup-helm")).toBeLessThan(index("verify", "vitest"));
+  });
+
   it("is read-only by default and never uses pull_request_target", () => {
     expect(wf["permissions"]).toEqual({ contents: "read" });
     expect(raw).not.toContain("pull_request_target");

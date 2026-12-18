@@ -1,0 +1,20 @@
+# Fake, non-routable values used ONLY by `helm lint`, `helm template` and the tests. Nothing here is real:
+# the digests are made up, so these values can never produce a runnable release.
+mcp:
+  image: { digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+  sankhyaBaseUrl: https://erp.example.invalid
+admin:
+  image: { digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+  publicUrl: https://admin.example.invalid
+  oidc:
+    issuer: https://login.example.invalid/tenant-ci/v2.0
+    tenantId: tenant-ci-0000
+networkPolicy:
+  mcp:
+    erp: { cidr: 192.0.2.10/32, port: 443 }
+    otlp: { cidr: 192.0.2.30/32, port: 4318 }
+  admin:
+    graphEgress: [{ cidr: 192.0.2.40/32, port: 443 }]
+rbac:
+  secretOperators:
+    groups: [ci-secrets-operators]

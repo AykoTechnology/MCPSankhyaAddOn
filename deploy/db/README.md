@@ -13,6 +13,14 @@ Cada processo entra com o seu próprio login, e cada login só tem o que o códi
 Ninguém além do dono tem DDL. Nenhum papel é superusuário, cria papéis ou bancos. `PUBLIC` não tem nada.
 Uma tabela nova **sem decisão** em `ACCESS` faz o `release` abortar, em vez de ficar aberta ou inacessível.
 
+## Banco dentro do cluster, pelo chart Helm
+Com o chart (`deploy/helm/mcp-sankhya`) o PostgreSQL é um `StatefulSet` do próprio release e **ninguém roda o
+`db-provision` à mão**: um Job de hook o executa com o superusuário do banco do release e senhas aleatórias que o
+chart gera e preserva. Os três logins e os privilégios são os mesmos descritos abaixo (`src/db/access.ts`).
+Com `postgresql.enabled=false` o chart volta ao modelo abaixo (instância externa, DBA, Secrets `mcp-db`, `admin-db`
+e `migrate-db` criados à mão). **O chart não faz backup**: é bloqueador de produção (backup cifrado e teste de
+restauração). Veja `docs/blueprint/14-plano-helm-arc.md`, seção 7.
+
 ## Primeira vez (um DBA com CREATEROLE)
 1. Crie o banco vazio (`mcp`), em uma instância **sem IP público**.
 2. Gere três senhas diferentes, de 24 caracteres ou mais, e guarde-as só nos arquivos de Secret (fora do Git).

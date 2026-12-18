@@ -1,0 +1,23 @@
+# Values of the dedicated runner scale set for this repository's deploy workflow.
+#   helm install ayko-ci-mcpsankhyaaddon-deploy \
+#     --namespace arc-runners \
+#     --version <SAME version as the installed arc-gha-rs-controller> \
+#     -f deploy/arc/runner-scale-set.values.yaml \
+#     oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set
+# The release name IS the runner label used by `runs-on` in .github/workflows/deploy.yml.
+# A chart version different from the controller's makes the controller silently delete the
+# AutoscalingRunnerSet: `helm install` says "deployed" and the job stays queued forever.
+githubConfigUrl: https://github.com/AykoTechnology/MCPSankhyaAddOn
+# Authentication of the scale set to GitHub: an existing Secret (a GitHub App is preferred over a PAT),
+# created by hand in arc-runners and never committed. Name it here once it exists.
+githubConfigSecret: REPLACE-name-of-the-existing-github-app-secret
+minRunners: 0
+maxRunners: 1 # one deploy at a time: it also bounds the blast radius
+template:
+  spec:
+    serviceAccountName: ayko-ci-mcpsankhyaaddon-deploy-sa # never controllerServiceAccount.name
+    restartPolicy: Never
+    containers:
+      - name: runner
+        image: ghcr.io/actions/actions-runner:REPLACE-pin-by-digest
+        command: ["/home/runner/run.sh"]

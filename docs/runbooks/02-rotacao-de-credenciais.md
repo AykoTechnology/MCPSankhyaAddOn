@@ -28,6 +28,15 @@ aceite a indisponibilidade curta e revise o `audit_log` e os acessos ao ERP no p
 Pertence ao processo da UI (imagem `admin`), não ao `/mcp`. Crie o novo segredo no registro do app,
 atualize o `admin-secrets` como acima, reinicie o Deployment `mcp-sankhya-admin` e confira `entra-sync --dry-run`; só então apague o antigo.
 
+## Senhas do banco (com o chart Helm)
+As três senhas (`mcp_app`, `admin_app`, `mcp_migrator`) e a do superusuário são geradas pelo chart em
+`mcp-sankhya-db-credentials` e preservadas entre `upgrade`s. Para rotacionar uma: apague a chave dela nesse Secret
+(`kubectl -n mcp-sankhya patch secret mcp-sankhya-db-credentials --type=json -p '[{"op":"remove","path":"/data/MCP_APP_PASSWORD"}]'`)
+e rode um `helm upgrade`: o chart gera outra, regrava o `mcp-db`/`admin-db`/`migrate-db` e o hook `db-provision`
+aplica a senha no banco. Depois, `rollout restart` dos Deployments (as variáveis só são lidas na partida).
+A senha do superusuário `postgres` só vale na criação do volume: trocá-la é manual (`ALTER ROLE`).
+`mcp-secrets` e `admin-secrets` seguem pelo passo 3 acima, com `check-secret-env.mjs --chart`.
+
 ## Segredo de auditoria
 `AUDIT_HMAC_KEY` não se rotaciona de forma casual: trocá-la torna os hashes de filtro antigos
 incomparáveis com os novos. Se precisar trocar, guarde a chave antiga junto com o período em que

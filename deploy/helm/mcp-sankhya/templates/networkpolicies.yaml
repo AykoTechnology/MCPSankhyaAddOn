@@ -1,0 +1,86 @@
+# Default deny both ways, then one allow per real flow (same model as deploy/k8s/base/networkpolicies.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: default-deny, namespace: mcp-sankhya }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# DNS for everyone.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: allow-dns, namespace: mcp-sankhya }
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+---
+# mcp: clients in, ERP + database + OTLP collector out. Nothing else, and no Graph/OIDC.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: mcp-sankhya, namespace: mcp-sankhya }
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: mcp-sankhya } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        # Only namespaces explicitly labelled as MCP clients (the "second brain" side).
+        - namespaceSelector: { matchLabels: { mcp-sankhya/access: "true" } }
+      ports: [{ protocol: TCP, port: 8080 }]
+  egress:
+    - to: [{ ipBlock: { cidr: {{ .Values.networkPolicy.mcp.erp.cidr | quote }} } }]
+      ports: [{ protocol: TCP, port: {{ .Values.networkPolicy.mcp.erp.port }} }]
+    {{- include "mcp.dbEgress" . | nindent 4 }}
+    {{- with .Values.networkPolicy.mcp.otlp }}
+    {{- if .cidr }}
+    - to: [{ ipBlock: { cidr: {{ .cidr | quote }} } }]
+      ports: [{ protocol: TCP, port: {{ .port }} }]
+    {{- end }}
+    {{- end }}
+---
+# admin: the internal ingress in, database + Graph/Entra out. No route to the ERP.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: mcp-sankhya-admin, namespace: mcp-sankhya }
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: mcp-sankhya-admin } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { mcp-sankhya/admin-access: "true" } }
+      ports: [{ protocol: TCP, port: 8081 }]
+  egress:
+    {{- include "mcp.dbEgress" . | nindent 4 }}
+    {{- range .Values.networkPolicy.admin.graphEgress }}
+    - to: [{ ipBlock: { cidr: {{ .cidr | quote }} } }]
+      ports: [{ protocol: TCP, port: {{ .port | default 443 }} }]
+    {{- end }}
+---
+# The two database Jobs: the database only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: mcp-sankhya-migrate, namespace: mcp-sankhya }
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: mcp-sankhya-migrate } }
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "mcp.dbEgress" . | nindent 4 }}
+{{- if .Values.postgresql.enabled }}
+---
+# The in-cluster database accepts only its three clients, and has no egress at all.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: mcp-sankhya-postgres, namespace: mcp-sankhya }
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: mcp-sankhya-postgres } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: mcp-sankhya } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: mcp-sankhya-admin } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: mcp-sankhya-migrate } }
+      ports: [{ protocol: TCP, port: 5432 }]
+{{- end }}

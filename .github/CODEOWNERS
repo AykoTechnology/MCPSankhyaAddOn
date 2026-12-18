@@ -4,3 +4,7 @@
 /src/data/sanitize.ts      @AykoTechnology/security
 /src/auth/                 @AykoTechnology/security
 /config/tool-policy*.yaml  @AykoTechnology/security
+# What reaches the cluster: the deploy workflow, the runner's RBAC, the chart and the manifests.
+/.github/workflows/        @AykoTechnology/security
+/deploy/                   @AykoTechnology/security
+/scripts/k8s/              @AykoTechnology/security

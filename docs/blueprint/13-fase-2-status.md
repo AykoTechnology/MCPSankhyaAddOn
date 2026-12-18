@@ -118,3 +118,23 @@ certo em cada `DATABASE_URL`. Passo a passo e requisitos da instância: `deploy/
   stdout a um armazenamento write-once é do cluster; sem coletor OTLP não há métrica alguma, e é o que
   `McpTelemetryMissing` avisa. A sincronização do Entra na UI não emite métrica: o painel `/ops` mostra
   a última execução, mas não há alerta de "sync parada".
+
+## Chart Helm e deploy por ARC (feito, nunca aplicado num cluster)
+Branch `claude/plano-helm-arc` (PR #9). Plano, divergências, impactos e pendências em
+[14](14-plano-helm-arc.md), seção 7.
+- **`deploy/helm/mcp-sankhya/`:** os dois Deployments (cópia fiel dos do Kustomize, comparados por teste), PostgreSQL
+  próprio por digest com TLS verificado, NetworkPolicies, Jobs de hook (`db-provision`, `release`), Secrets de banco
+  gerados e preservados, `values.schema.json` e *guards* (`fail()`) para nome, namespace, digest, https, CIDR e segredo
+  em `extraConfig`.
+- **`deploy/arc/`:** namespace, RBAC do runner (um `Role` só no namespace) e *values* do scale set.
+- **`.github/workflows/deploy.yml`:** `workflow_dispatch`, só `main`, *environment* `production`, `cosign verify` dos dois
+  digests, checagem dos **nomes** das chaves dos Secrets à mão, `helm upgrade --install`. Sem `--wait` na primeira
+  instalação.
+- **Verificado aqui:** `helm lint`, `helm template` (31 recursos), `kubeconform` (1.34), 45 testes novos (chart renderizado,
+  workflow, RBAC, verificador de chaves) e 6 mutações pegas (raiz gravável, `LoadBalancer`, política de hook, `cosign`
+  removido, `if` do workflow e recurso faltando no RBAC).
+- **Não verificado:** aplicação num cluster, `docker build`, uid 999 e raiz somente leitura do PostgreSQL, `hostssl` e o
+  certificado, o ARC, e qualquer execução do workflow (Actions bloqueado por cobrança).
+- **Risco aceito:** o runner lê Secrets do namespace (o Helm guarda a release em Secrets de nome variável).
+- **Bloqueador de go-live:** backup cifrado e teste de restauração do PostgreSQL do chart.
+

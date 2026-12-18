@@ -1,0 +1,13 @@
+# Applied ONCE by a cluster administrator (the deploy ServiceAccount cannot create namespaces, on purpose).
+# Pod Security "restricted" is enforced by the cluster, so a rendered manifest that drops a hardening
+# setting is rejected at admission. The two access labels select who may reach /mcp and the UI
+# (the NetworkPolicies of the chart match them); set them on the CLIENT namespaces, not here.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mcp-sankhya
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

@@ -1,5 +1,10 @@
 # Kubernetes (internal, not publicly exposed)
 
+> **Helm:** there is also a chart, [`deploy/helm/mcp-sankhya`](../helm/mcp-sankhya/README.md), that describes the
+> same workloads plus an in-cluster PostgreSQL, deployed by `.github/workflows/deploy.yml`. Use ONE of the two in a
+> namespace, never both. This Kustomize stays until the chart is validated in production; change a Deployment here
+> and the chart's, and `test/unit/helm.test.ts` compares them.
+
 Platform decided: an internal Kubernetes cluster, reachable only from the company network, with a
 route to the Sankhya service. Nothing here creates an Ingress, a LoadBalancer or a NodePort.
 

@@ -1,0 +1,64 @@
+# What the deploy runner may do, and nothing outside the namespace mcp-sankhya.
+# The runner Pod runs under this ServiceAccount (runner-scale-set.values.yaml, template.spec.serviceAccountName).
+# It has no ClusterRole: it cannot read other namespaces, create namespaces, or touch cluster-scoped objects.
+#
+# Secrets are the sensitive part. Helm stores each release as a Secret (sh.helm.release.v1.<name>.v<n>) and
+# its names are not fixed, so get/list/create/update/patch/delete cannot be pinned by resourceName here. The
+# runner can therefore read the hand-made Secrets (mcp-secrets, admin-secrets) of THIS namespace. That is an
+# accepted risk, limited by: workflow_dispatch only, branch main only, the `production` environment with
+# required reviewers, a dedicated ephemeral scale set, and CODEOWNERS on deploy/** and .github/workflows/**.
+# See docs/blueprint/14-plano-helm-arc.md.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ayko-ci-mcpsankhyaaddon-deploy-sa
+  namespace: arc-runners
+automountServiceAccountToken: true # the workflow reads this token to talk to the API server
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: mcp-sankhya-deployer
+  namespace: mcp-sankhya
+rules:
+  # Every kind the chart renders (helm template | grep ^kind:), and no more.
+  - apiGroups: [""]
+    resources: ["serviceaccounts", "configmaps", "services", "secrets"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings"]
+    verbs: ["get", "list", "create", "update", "patch", "delete"]
+  # Read-only: what --wait and `kubectl rollout status` observe, and the logs of a failed hook Job.
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "events", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list", "watch"]
+  # Deleting a StatefulSet's claim is never part of a deploy: PVCs are read-only here on purpose.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mcp-sankhya-deployer
+  namespace: mcp-sankhya
+subjects:
+  - kind: ServiceAccount
+    name: ayko-ci-mcpsankhyaaddon-deploy-sa
+    namespace: arc-runners
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: mcp-sankhya-deployer

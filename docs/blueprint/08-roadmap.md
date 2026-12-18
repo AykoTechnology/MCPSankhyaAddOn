@@ -48,7 +48,8 @@ segurança verde; p95 ≤ 2,5 s em teste de carga; acerto de tool ≥ 90%.
 ## Fase 2 — Produção + Onda 2 (2 semanas)
 
 - Deploy PRD em Kubernetes interno com Secrets nativos, rede privada e imagem assinada (ADR-0009; a
-  borda pública/WAF não se aplica: não há exposição pública).
+  borda pública/WAF não se aplica: não há exposição pública). Chart Helm, runner ARC e workflow de deploy
+  implementados, **nunca aplicados num cluster** ([14](14-plano-helm-arc.md)); falta o backup do PostgreSQL.
 - Tools `sankhya_invoice_get`, `sankhya_integration_event_get`, compostas
   (`sankhya_customer_overview`, `sankhya_contract_summary`).
 - Redis (ou outro armazenamento compartilhado) para rate limit/cache se o limite por réplica deixar de bastar.

@@ -1,0 +1,114 @@
+{{- /*
+  Database Jobs run as Helm hooks, never inside `helm upgrade --wait` as ordinary resources:
+  the data plane refuses to start with pending migrations (MCP_AUTO_MIGRATE=false), so a --wait that
+  waits for the Deployments before a post hook would deadlock. They run:
+    post-install  : after the first resources exist (the PostgreSQL pod may still be starting: the Job retries)
+    pre-upgrade   : BEFORE the new Deployments roll, so the schema is ahead of the new code, never behind
+  db-provision (weight 0) also runs post-upgrade, because a rotated password is only in the cluster
+  after the manifests are applied. `release` (weight 10) migrates and re-applies the per-process grants.
+  Failed Jobs are kept for their logs; the next run replaces them (before-hook-creation).
+*/ -}}
+{{- define "mcp.jobPod" -}}
+restartPolicy: Never
+serviceAccountName: migrate
+automountServiceAccountToken: false
+enableServiceLinks: false
+{{- end -}}
+{{- if .Values.postgresql.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mcp-sankhya-db-provision
+  namespace: mcp-sankhya
+  labels: { app.kubernetes.io/name: mcp-sankhya-migrate, app.kubernetes.io/component: db-provision }
+  annotations:
+    "helm.sh/hook": post-install,pre-upgrade,post-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 8
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: mcp-sankhya-migrate, app.kubernetes.io/component: db-provision }
+    spec:
+      {{- include "mcp.jobPod" . | nindent 6 }}
+      {{- include "mcp.pullSecrets" . | nindent 6 }}
+      securityContext:
+        {{- include "mcp.podSecurity" . | nindent 8 }}
+      containers:
+        - name: db-provision
+          image: {{ include "mcp.image" (list . .Values.admin.image) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["dist/cli/admin.js", "db-provision"]
+          env:
+            # The database administrator of THIS release. It is used here and nowhere else.
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: mcp-sankhya-db-credentials, key: POSTGRES_PASSWORD } }
+            - name: DATABASE_URL
+              value: {{ printf "postgres://postgres:$(POSTGRES_PASSWORD)@%s:5432/%s?sslmode=require" (include "mcp.dbHost" .) (include "mcp.dbName" .) | quote }}
+            - name: MCP_APP_PASSWORD
+              valueFrom: { secretKeyRef: { name: mcp-sankhya-db-credentials, key: MCP_APP_PASSWORD } }
+            - name: ADMIN_APP_PASSWORD
+              valueFrom: { secretKeyRef: { name: mcp-sankhya-db-credentials, key: ADMIN_APP_PASSWORD } }
+            - name: MIGRATOR_PASSWORD
+              valueFrom: { secretKeyRef: { name: mcp-sankhya-db-credentials, key: MIGRATOR_PASSWORD } }
+            {{- include "mcp.dbCaEnv" . | nindent 12 }}
+          securityContext:
+            {{- include "mcp.containerSecurity" . | nindent 12 }}
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            {{- include "mcp.dbCaMount" . | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: 16Mi }
+        {{- include "mcp.dbCaVolume" . | nindent 8 }}
+---
+{{- end }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mcp-sankhya-release
+  namespace: mcp-sankhya
+  labels: { app.kubernetes.io/name: mcp-sankhya-migrate, app.kubernetes.io/component: migration }
+  annotations:
+    "helm.sh/hook": post-install,pre-upgrade
+    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: mcp-sankhya-migrate, app.kubernetes.io/component: migration }
+    spec:
+      {{- include "mcp.jobPod" . | nindent 6 }}
+      {{- include "mcp.pullSecrets" . | nindent 6 }}
+      securityContext:
+        {{- include "mcp.podSecurity" . | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "mcp.image" (list . .Values.admin.image) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["dist/cli/admin.js", "release"] # migrate, then the per-process privileges
+          envFrom:
+            - secretRef: { name: migrate-db } # DATABASE_URL with the DDL role only
+          env:
+            {{- include "mcp.dbCaEnv" . | nindent 12 }}
+          securityContext:
+            {{- include "mcp.containerSecurity" . | nindent 12 }}
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            {{- include "mcp.dbCaMount" . | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: 16Mi }
+        {{- include "mcp.dbCaVolume" . | nindent 8 }}
