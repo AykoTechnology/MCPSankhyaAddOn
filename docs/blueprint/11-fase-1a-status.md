@@ -25,6 +25,13 @@ Entra), ADR-0007 (PostgreSQL), ADR-0008 (UI na Fase 1B).
 75 testes (unit + segurança), incluindo token hasheado, expiração, revogação, usuário desativado,
 isolamento entre usuários, grupos, campos/limites/máscaras, limites do admin e cache.
 
+## Fatia 2 — as 8 tools da Onda 1
+`sankhya_partner_get`, `_contact_get`, `_product_get`, `_service_get`, `_business_group_get`,
+`_contract_get`, `_opportunity_get`, `_seller_get`. Projeções em inglês, filtro obrigatório,
+limites de filhos (10 contatos, 50 itens, 20 ocorrências), máscaras `cpf|email|last4|redact` com
+suporte a colunas de filhos, e `sources` por tool. 99 testes passam. As colunas ainda **não foram
+confirmadas** contra o Quality: rode os casos W01–W07 (ver `prompts/e2e-evidence.md`).
+
 ## Ainda na Fase 1A
 Sincronização Entra (Graph) atrás de uma interface, guardas (rate limit, bulkhead por usuário,
 cache com single-flight, circuit breaker), as tools da Onda 1, OpenTelemetry, recurso

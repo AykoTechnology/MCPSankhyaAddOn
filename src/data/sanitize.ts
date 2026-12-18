@@ -41,3 +41,26 @@ export function toInt(value: unknown): number | null {
   const n = typeof value === "string" ? Number(value) : value;
   return typeof n === "number" && Number.isInteger(n) ? n : null;
 }
+
+export function toNumber(value: unknown): number | null {
+  const n = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  return typeof n === "number" && Number.isFinite(n) ? n : null;
+}
+
+/** Dates/timestamps are passed through as text exactly as the ERP formats them (short, cleaned). */
+export function toDateText(value: unknown): string | null {
+  return cleanText(typeof value === "number" ? String(value) : value, 40);
+}
+
+/** A child collection from the ERP: only objects, capped, then projected. */
+export function mapChildren<T>(
+  value: unknown,
+  limit: number,
+  project: (row: Record<string, unknown>) => T,
+): T[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((r): r is Record<string, unknown> => typeof r === "object" && r !== null)
+    .slice(0, limit)
+    .map(project);
+}

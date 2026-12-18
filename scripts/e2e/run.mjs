@@ -365,6 +365,115 @@ async function baseline() {
   return { count: body.length, sample, stats };
 }
 
+/** Direct add-on Get for any service (login, one call, logout). Returns the raw rows. */
+async function directGetRows(serviceName, request) {
+  const login = await sankhyaCall(
+    "/mge/service.sbr",
+    "MobileLoginSP.login",
+    null,
+    {},
+    { requestBody: { NOMUSU: { $: env.SANKHYA_USER }, INTERNO: { $: env.SANKHYA_PASSWORD } } },
+  );
+  const session = login.json?.responseBody?.jsessionid?.$;
+  if (!session) throw new Error(`direct login failed (http ${login.status})`);
+  try {
+    const r = await sankhyaCall(
+      "/aykoconnect/service.sbr",
+      serviceName,
+      session,
+      { "x-api-key": env.AYKO_API_KEY },
+      { requestBody: { request } },
+    );
+    const body = r.json?.responseBody?.body;
+    if (!Array.isArray(body)) throw new Error(`direct ${serviceName} failed (http ${r.status})`);
+    return body;
+  } finally {
+    await sankhyaCall(
+      "/mge/service.sbr",
+      "MobileLoginSP.logout",
+      session,
+      {},
+      { requestBody: {} },
+    ).catch(() => {});
+  }
+}
+
+/** Column NAMES only (top level, and "child.COLUMN" for child collections): never values. */
+function columnNames(rows) {
+  const names = new Set();
+  for (const row of rows) {
+    for (const [k, v] of Object.entries(row)) {
+      if (Array.isArray(v) && v.some((x) => x && typeof x === "object")) {
+        for (const child of v) {
+          if (child && typeof child === "object")
+            for (const ck of Object.keys(child)) names.add(`${k}.${ck}`);
+        }
+      } else names.add(k);
+    }
+  }
+  return [...names].sort();
+}
+
+/** Wave-1 tools: [id, cli flag, tool, add-on service, request(code), tool args(code)] */
+const WAVE1 = [
+  [
+    "W01",
+    "codparc",
+    "sankhya_partner_get",
+    "AykoPartnerProfileSP.Get",
+    (c) => ({ codParc: c }),
+    (c) => ({ codParc: c, includeContacts: true }),
+  ],
+  [
+    "W02",
+    "contact-codparc",
+    "sankhya_contact_get",
+    "AykoContactProfileSP.Get",
+    (c) => ({ codParc: c }),
+    (c) => ({ codParc: c }),
+  ],
+  [
+    "W03",
+    "service-code",
+    "sankhya_service_get",
+    "AykoServiceRegistrationSP.Get",
+    (c) => ({ codProd: c }),
+    (c) => ({ codProd: c }),
+  ],
+  [
+    "W04",
+    "group",
+    "sankhya_business_group_get",
+    "AykoBusinessGroupProfileSP.Get",
+    (c) => ({ codGrupoEmpresarial: c }),
+    (c) => ({ codGrupoEmpresarial: c }),
+  ],
+  [
+    "W05",
+    "contract",
+    "sankhya_contract_get",
+    "AykoContractRegistrationSP.Get",
+    (c) => ({ numContrato: c }),
+    (c) => ({ numContrato: c, includeItems: true, includeOccurrences: true, includePrices: true }),
+  ],
+  [
+    "W06",
+    "opp",
+    "sankhya_opportunity_get",
+    "AykoOpportunityProfileSP.Get",
+    (c) => ({ idOpp: c }),
+    (c) => ({ idOpp: c }),
+  ],
+  [
+    "W07",
+    "vend",
+    "sankhya_seller_get",
+    "AykoSellerProfileSP.Get",
+    (c) => ({ codVend: c }),
+    (c) => ({ codVend: c }),
+  ],
+];
+
 async function directProducts(codes) {
   const login = await sankhyaCall(
     "/mge/service.sbr",
@@ -647,6 +756,61 @@ async function scenario() {
       bad.length === 0,
       bad.length === 0 ? `all ${rows.length} equal` : `mismatch: ${bad.join(",")} (see raw/T11)`,
     );
+  }
+
+  // --- Wave-1 tools: column coverage against the real add-on (names only, no values) ---
+  let catalog;
+  try {
+    const { pathToFileURL } = await import("node:url");
+    catalog = (await import(pathToFileURL(join(process.cwd(), "dist/tools/catalog.js")).href))
+      .TOOLS;
+  } catch {
+    catalog = undefined;
+  }
+  for (const [id, cliFlag, tool, service, toRequest, toArgs] of WAVE1) {
+    const code = Number(arg(cliFlag, cliFlag === "contact-codparc" ? arg("codparc", "") : ""));
+    if (!Number.isInteger(code) || code <= 0 || !catalog) {
+      record(id, `${tool}: column coverage`, "provide --" + cliFlag, true, "skipped");
+      continue;
+    }
+    const entry = catalog.find((t) => t.name === tool);
+    try {
+      const rows = await directGetRows(service, toRequest(code));
+      const present = columnNames(rows).filter((c) => !BLOCKED.test(c));
+      const have = new Set(present);
+      const missing = entry.sources.filter((c) => !have.has(c));
+      const r = await callTool(tool, toArgs(code));
+      allBodies.push(r.json);
+      const ok = !r.json?.result?.isError && (sc(r)?.items?.length ?? 0) >= 1;
+      save(`raw/${id}-${tool}.json`, {
+        code,
+        rows: rows.length,
+        addonColumns: present,
+        projectedSources: entry.sources,
+        missingSources: missing,
+        mcp: r.json?.result,
+        ms: r.ms,
+      });
+      record(
+        id,
+        `${tool}: returns data and every projected column exists in the add-on response`,
+        "ok, >=1 item, no missing source column",
+        ok && missing.length === 0,
+        ok
+          ? missing.length === 0
+            ? `${sc(r).items.length} item(s), ${present.length} add-on columns, all sources present`
+            : `missing columns: ${missing.join(", ")}`
+          : `error/empty: ${text(r).slice(0, 120)}`,
+      );
+    } catch (e) {
+      record(
+        id,
+        `${tool}: column coverage`,
+        "ok",
+        false,
+        `failed: ${e instanceof Error ? e.message : "error"}`,
+      );
+    }
   }
   const nf = await callTool("sankhya_product_get", {
     reference: `ZZ-NOT-EXISTS-${randomBytes(3).toString("hex")}`,

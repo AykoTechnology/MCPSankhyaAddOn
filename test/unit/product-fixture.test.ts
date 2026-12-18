@@ -17,7 +17,7 @@ describe("sankhya_product_get projection (recorded from Quality)", () => {
   it.each(fixture.records.map((r) => [r.raw["CODPROD"], r] as const))(
     "projects CODPROD %s exactly as seen end to end",
     (_code, record) => {
-      expect(productGet.project(record.raw)).toEqual(record.expected);
+      expect(productGet.project(record.raw, {})).toEqual(record.expected);
     },
   );
 });

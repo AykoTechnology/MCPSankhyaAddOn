@@ -1,4 +1,10 @@
-export type MaskKind = "redact" | "last4";
+/**
+ * redact: remove the value. last4: keep the last four characters. email: m***@domain.
+ * cpf: mask only 11-digit values (individuals); CNPJ of companies is left as is.
+ */
+export type MaskKind = "redact" | "last4" | "email" | "cpf";
+
+export const MASK_KINDS: readonly MaskKind[] = ["redact", "last4", "email", "cpf"];
 
 export interface Grant {
   fields: ReadonlySet<string>;
@@ -16,7 +22,7 @@ export interface ProfileToolRow {
   max_records: number | null;
 }
 
-const MASK_ORDER: Record<MaskKind, number> = { last4: 1, redact: 2 };
+const MASK_ORDER: Record<MaskKind, number> = { cpf: 1, email: 1, last4: 2, redact: 3 };
 
 /**
  * Deny by default. Several profiles combine as: union of tools and fields; for the same field the
@@ -46,9 +52,10 @@ export function mergeGrants(
     }
     const masks = (row.masks ?? {}) as Record<string, unknown>;
     for (const [field, kind] of Object.entries(masks)) {
-      if (kind !== "redact" && kind !== "last4") continue;
+      if (typeof kind !== "string" || !MASK_KINDS.includes(kind as MaskKind)) continue;
+      const mask = kind as MaskKind;
       const current = entry.masks[field];
-      if (!current || MASK_ORDER[kind] > MASK_ORDER[current]) entry.masks[field] = kind;
+      if (!current || MASK_ORDER[mask] > MASK_ORDER[current]) entry.masks[field] = mask;
     }
     out.set(row.tool_name, entry);
   }
@@ -64,5 +71,13 @@ export function applyMask(kind: MaskKind, value: unknown): unknown {
   if (value === null || value === undefined) return value;
   if (kind === "redact") return null;
   const text = typeof value === "string" ? value : JSON.stringify(value);
+  if (kind === "email") {
+    const at = text.indexOf("@");
+    return at < 1 ? "***" : `${text.slice(0, 1)}***${text.slice(at)}`;
+  }
+  if (kind === "cpf") {
+    const digits = text.replace(/\D/g, "");
+    return digits.length === 11 ? `***.***.***-${digits.slice(-2)}` : value;
+  }
   return text.length <= 4 ? "****" : `${"*".repeat(text.length - 4)}${text.slice(-4)}`;
 }

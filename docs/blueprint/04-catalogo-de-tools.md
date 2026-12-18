@@ -38,6 +38,23 @@ os testes de contrato precisam ser atualizados juntos.
 | `sankhya_opportunity_get` | `AykoOpportunityProfileSP.Get` | `idOpp` **ou** `sfOppId` | Inclui `items` | `sankhya.commercial.read` | 60 s |
 | `sankhya_seller_get` | `AykoSellerProfileSP.Get` | `codVend` **ou** `email` | Credenciais removidas (add-on + MCP) | `sankhya.commercial.read` | 300 s |
 
+### Implementação da Onda 1 (Fase 1A) — o que mudou em relação à tabela
+
+- **Escopos viraram perfis** (ADR-0006/0007): a coluna "Escopo" é a intenção; quem decide o acesso é
+  o perfil do usuário (tools + campos + máscaras + limites).
+- **Entradas reais:** `document` aceita CPF/CNPJ com ou sem pontuação (enviado só com dígitos);
+  `sankhya_service_get` usa `supplierReference` (enviado como `reference`);
+  `sankhya_contact_get` usa `phone` (enviado como `telefoneNumero`) e aceita `codParc` sozinho
+  ou com `codContato`; `sankhya_contract_get` tem `includeItems`, `includeOccurrences`
+  (as 20 mais recentes) e `includePrices` (só aparece com o campo `prices` concedido);
+  `sankhya_partner_get` tem `includeContacts` (máx. 10).
+- **Máscaras** por perfil: `cpf` (só valores de 11 dígitos; CNPJ de empresa não é mascarado),
+  `email`, `last4`, `redact`. Colunas de filhos usam `campo.coluna` (ex.: `contacts.email`).
+- **Colunas projetadas** vêm de documentação e logs do add-on (TGFPAR/TGFCTT, `AD_TGVOPP`,
+  campos mínimos do contrato, `AD_GRUPAR`, `SellerFieldRules`), **não de respostas reais**, exceto
+  produto. Cada tool declara `sources` (colunas do ERP que lê); os casos W01–W07 do runner
+  confirmam, no Quality, que todas existem. Não confirmadas até a primeira execução.
+
 ## Onda 2 — financeiro e integração
 
 | Tool | Service | Entrada | Regras | Escopo | Cache |

@@ -29,7 +29,15 @@ export interface ToolDefinition<Shape extends z.ZodRawShape, Item extends z.ZodR
   filters: FilterRule;
   toRequest: (input: z.infer<z.ZodObject<Shape>>) => Record<string, unknown>;
   item: Item;
-  project: (record: Record<string, unknown>) => z.infer<z.ZodObject<Item>>;
+  project: (
+    record: Record<string, unknown>,
+    input: z.infer<z.ZodObject<Shape>>,
+  ) => z.infer<z.ZodObject<Item>>;
+  /**
+   * ERP columns `project` reads ("CODPROD", or "child.COLUMN" for child collections). Used by the
+   * column-coverage check against real responses; a unit test keeps it in sync with `project`.
+   */
+  sources: readonly string[];
   maxRecords: number;
   summarize: (count: number) => string;
 }
@@ -38,7 +46,11 @@ const isSet = (v: unknown): boolean => v !== undefined && v !== null && v !== ""
 
 /** Pure and I/O-free: rejects a call before it can reach the ERP (security test #3). */
 export function checkFilters(input: Record<string, unknown>, rule: FilterRule): void {
-  const present = rule.exactlyOneOf.filter((group) => group.every((k) => isSet(input[k])));
+  const complete = rule.exactlyOneOf.filter((group) => group.every((k) => isSet(input[k])));
+  // codParc + codContato also satisfies the smaller [codParc] group: keep the most specific one.
+  const present = complete.filter(
+    (g) => !complete.some((o) => o !== g && g.length < o.length && g.every((k) => o.includes(k))),
+  );
   if (present.length === 0) {
     const options = rule.exactlyOneOf.map((g) => g.join(" + ")).join(" or ");
     throw new ToolError("INVALID_INPUT", `Provide a filter: ${options}.`);
@@ -59,9 +71,23 @@ function restrict<T extends Record<string, unknown>>(item: T, grant: Grant): T {
   for (const [field, value] of Object.entries(item)) {
     if (!grant.fields.has(field)) continue;
     const mask = grant.masks[field];
-    out[field] = mask ? applyMask(mask, value) : value;
+    if (mask) out[field] = applyMask(mask, value);
+    else if (Array.isArray(value))
+      out[field] = value.map((child) => restrictChild(field, child, grant));
+    else out[field] = value;
   }
   return out as T;
+}
+
+/** Child rows (e.g. contacts) take masks keyed "<field>.<column>". */
+function restrictChild(field: string, child: unknown, grant: Grant): unknown {
+  if (typeof child !== "object" || child === null) return child;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(child)) {
+    const mask = grant.masks[`${field}.${key}`];
+    out[key] = mask ? applyMask(mask, value) : value;
+  }
+  return out;
 }
 
 function errorResult(error: ToolError): CallToolResult {
@@ -123,7 +149,7 @@ export function registerTool<S extends z.ZodRawShape, I extends z.ZodRawShape>(
 
         // Defence in depth: drop credentials/restricted keys before projecting anything.
         const projected = (stripBlocked(rows) as Record<string, unknown>[]).map((r) =>
-          restrict(def.project(r), grant),
+          restrict(def.project(r, rawInput as z.infer<z.ZodObject<S>>), grant),
         );
         const total = projected.length;
         let items = projected.slice(0, maxRecords);

@@ -6,7 +6,7 @@ import {
   hashToken,
   tokenPrefix,
 } from "../auth/tokens.js";
-import type { MaskKind } from "../policy/grants.js";
+import { MASK_KINDS, type MaskKind } from "../policy/grants.js";
 
 export class AdminError extends Error {}
 
@@ -123,9 +123,14 @@ export class AdminService {
     for (const f of t.fields) {
       if (!columns.includes(f)) throw new AdminError(`Tool ${t.tool} has no field "${f}".`);
     }
-    for (const f of Object.keys(t.masks ?? {})) {
-      if (!t.fields.includes(f))
+    for (const [f, kind] of Object.entries(t.masks ?? {})) {
+      // "contacts.email" masks a child column of the granted "contacts" field.
+      if (!t.fields.includes(f.split(".")[0] ?? f)) {
         throw new AdminError(`Tool ${t.tool}: mask on ungranted field "${f}".`);
+      }
+      if (!MASK_KINDS.includes(kind)) {
+        throw new AdminError(`Tool ${t.tool}: unknown mask ${JSON.stringify(kind)}.`);
+      }
     }
     if (
       t.maxRecords !== undefined &&
