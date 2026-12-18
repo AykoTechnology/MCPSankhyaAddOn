@@ -42,3 +42,13 @@ dynamic value through `esc()`, every state-changing route behind a session, a sa
 the per-session CSRF token. `scripts/dev-oidc.mjs` signs anybody in with no password: development and
 tests only, loopback only, never deployed. Changes here need the admin UI security tests updated.
 Keep `Referrer-Policy: same-origin`: under `no-referrer` browsers send `Origin: null` on form POSTs and every state-changing click is refused. Check header or form changes in a real browser, not only with the test client.
+
+## Images and processes (`Dockerfile`, `deploy/`)
+Two images from one build (ADR-0009): `mcp` (data plane) and `admin` (management UI + CLI). The data
+plane must never import `src/admin/ui/**` or `src/cli/**`; the UI must never import the MCP transport,
+`sankhya/login.ts` or the Entra sync. The `rm` lists in the `Dockerfile` are checked against the import
+graph, so change both together. Never put a secret in `ENV`/`ARG`; keep the base images pinned by digest,
+the user numeric and non-root, and application files root-owned. Outside dev the data plane does not run
+migrations (`MCP_AUTO_MIGRATE=false`): they are a separate step with the `admin` image. Changes here need
+`test/security/process-separation.test.ts` and `test/unit/container.test.ts` updated.
+

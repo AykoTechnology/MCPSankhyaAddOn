@@ -9,7 +9,7 @@ import { type AppConfig, loadConfig } from "./config/env.js";
 import { ResultCache } from "./guards/cache.js";
 import { UsageLimiter } from "./guards/limits.js";
 import { type Db, openEmbedded, openPostgres } from "./db/db.js";
-import { migrate } from "./db/migrate.js";
+import { migrate, pendingMigrations } from "./db/migrate.js";
 import { SankhyaClient } from "./sankhya/client.js";
 import { createDispatcher } from "./sankhya/http.js";
 import { SankhyaAuthenticator } from "./sankhya/login.js";
@@ -47,7 +47,17 @@ export async function createApp(config: AppConfig = loadConfig()): Promise<App> 
   if (otel.enabled) logger.info("OpenTelemetry export enabled");
 
   const db = config.databaseUrl ? await openPostgres(config.databaseUrl) : await openEmbedded();
-  await migrate(db);
+  if (config.autoMigrate) {
+    await migrate(db);
+  } else {
+    const pending = await pendingMigrations(db);
+    if (pending.length > 0) {
+      await db.close();
+      throw new Error(
+        `Database is missing migrations (${pending.join(", ")}). Run: node dist/cli/admin.js migrate (migration role), or set MCP_AUTO_MIGRATE=true.`,
+      );
+    }
+  }
   if (config.env === "dev" && config.devToken) {
     await seedDev(db, config.devToken);
     logger.warn("dev bootstrap token enabled (MCP_ENV=dev only)");

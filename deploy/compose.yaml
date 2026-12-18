@@ -1,0 +1,67 @@
+# Local topology check: the two processes as separate containers with separate secrets, plus a
+# PostgreSQL. It mirrors what the platform will run; it is NOT the production deployment.
+#
+#   1. Fill .env.mcp (from config/.env.production.example) and .env.admin (from
+#      config/.env.admin-ui.example) at the repository root. Both are git-ignored.
+#      Point DATABASE_URL at the `db` service below; give each process its own database role.
+#   2. export POSTGRES_PASSWORD=...        (never written into this file)
+#   3. docker compose -f deploy/compose.yaml up --build
+#
+# Only `mcp` reads Sankhya credentials and only `admin` reads OIDC settings: each env file holds
+# its own process's secrets and nothing else.
+name: mcp-sankhya
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp"]
+  restart: unless-stopped
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: mcp
+      POSTGRES_USER: mcp_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in your shell}
+    volumes: [dbdata:/var/lib/postgresql/data]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mcp_owner -d mcp"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # One-shot, with the DDL role: the data plane and the UI only check that this ran.
+  migrate:
+    build: { context: .., target: admin }
+    command: ["dist/cli/admin.js", "migrate"]
+    env_file: ../.env.admin
+    <<: *hardening
+    restart: "no"
+    depends_on: { db: { condition: service_healthy } }
+    networks: [data]
+
+  mcp:
+    build: { context: .., target: mcp }
+    env_file: ../.env.mcp
+    <<: *hardening
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    networks: [data, egress]
+
+  admin:
+    build: { context: .., target: admin }
+    env_file: ../.env.admin
+    <<: *hardening
+    ports: ["127.0.0.1:8081:8081"]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    networks: [data, egress]
+
+networks:
+  data: { internal: true }
+  egress: {}
+
+volumes:
+  dbdata: {}

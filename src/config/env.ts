@@ -26,6 +26,10 @@ const schema = z.object({
   DATABASE_URL: z.string().min(1).optional(),
   // Dev only: seeds a user with every tool and this token, so local clients/tests can authenticate.
   MCP_DEV_TOKEN: z.string().optional(),
+  // Apply pending migrations at boot. Default: yes in dev (embedded DB), no in uat/prd, where a
+  // separate migration step with its own DDL role runs `node dist/cli/admin.js migrate` and the
+  // data plane only checks that it was done.
+  MCP_AUTO_MIGRATE: z.enum(["true", "false"]).optional(),
   MCP_PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
 
@@ -84,6 +88,7 @@ export interface AppConfig {
   allowedHosts: string[];
   databaseUrl: string | undefined;
   devToken: string | undefined;
+  autoMigrate: boolean;
   port: number;
   logLevel: "fatal" | "error" | "warn" | "info" | "debug" | "trace";
   entra: EntraConfig | undefined;
@@ -165,6 +170,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
       .filter(Boolean),
     databaseUrl: e.DATABASE_URL,
     devToken: e.MCP_DEV_TOKEN,
+    autoMigrate: e.MCP_AUTO_MIGRATE ? e.MCP_AUTO_MIGRATE === "true" : e.MCP_ENV === "dev",
     port: e.MCP_PORT,
     logLevel: e.LOG_LEVEL,
     entra,

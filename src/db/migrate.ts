@@ -162,3 +162,18 @@ export async function migrate(db: Db): Promise<string[]> {
   }
   return applied;
 }
+
+/**
+ * Migrations not applied yet, without changing anything: what a process that must not hold DDL
+ * rights (the data plane in uat/prd) uses to refuse to start on a half-migrated database.
+ */
+export async function pendingMigrations(db: Db): Promise<string[]> {
+  const exists = await db.query<{ ok: boolean }>(
+    "select to_regclass('schema_migrations') is not null as ok",
+  );
+  if (!exists[0]?.ok) return MIGRATIONS.map((m) => m.id);
+  const done = new Set(
+    (await db.query<{ id: string }>("select id from schema_migrations")).map((r) => r.id),
+  );
+  return MIGRATIONS.filter((m) => !done.has(m.id)).map((m) => m.id);
+}
