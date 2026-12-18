@@ -86,8 +86,10 @@ export async function createApp(config: AppConfig = loadConfig()): Promise<App> 
 
   const dispatcher = createDispatcher(config);
   const sessions = new SessionManager(
-    new SankhyaAuthenticator(config, dispatcher),
+    new SankhyaAuthenticator(config, dispatcher, logger),
     config.sankhya.sessionMaxAgeMs,
+    Date.now,
+    config.sankhya.loginCooldownMs,
   );
   const client = new SankhyaClient(config, sessions, dispatcher);
   const auditor = new Auditor(

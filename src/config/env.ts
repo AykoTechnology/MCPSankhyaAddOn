@@ -44,6 +44,8 @@ const schema = z.object({
   SANKHYA_BREAKER_FAILURES: z.coerce.number().int().positive().default(5),
   SANKHYA_BREAKER_RESET_MS: z.coerce.number().int().positive().default(30_000),
   SANKHYA_MAX_CONCURRENCY: z.coerce.number().int().positive().default(8),
+  /** After the ERP refuses the technical login, wait this long before trying again (0 = off). */
+  SANKHYA_LOGIN_COOLDOWN_MS: z.coerce.number().int().min(0).default(60_000),
   SANKHYA_SESSION_MAX_AGE_MS: z.coerce
     .number()
     .int()
@@ -101,6 +103,7 @@ export interface AppConfig {
     timeoutMs: number;
     maxConcurrency: number;
     sessionMaxAgeMs: number;
+    loginCooldownMs: number;
   };
   disabledTools: string[];
   telemetry: {
@@ -181,6 +184,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
       timeoutMs: e.SANKHYA_TIMEOUT_MS,
       maxConcurrency: e.SANKHYA_MAX_CONCURRENCY,
       sessionMaxAgeMs: e.SANKHYA_SESSION_MAX_AGE_MS,
+      loginCooldownMs: e.SANKHYA_LOGIN_COOLDOWN_MS,
     },
     disabledTools: e.MCP_DISABLED_TOOLS.split(",")
       .map((t) => t.trim())

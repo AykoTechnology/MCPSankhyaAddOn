@@ -43,6 +43,12 @@ export interface ToolDefinition<Shape extends z.ZodRawShape, Item extends z.ZodR
    * column-coverage check against real responses; a unit test keeps it in sync with `project`.
    */
   sources: readonly string[];
+  /**
+   * Subset of `sources` that some ERP instances do not return (for example an older add-on
+   * version). The projection yields null for them, and the coverage check reports instead of
+   * failing when they are absent.
+   */
+  optionalSources?: readonly string[];
   maxRecords: number;
   /** How long a projected result may be reused (0 = never). */
   cacheTtlMs: number;

@@ -106,6 +106,12 @@ export const FIELD_DOCS: Readonly<Record<string, Docs>> = {
     codParc: "Customer partner (links to sankhya_partner_get).",
     codVend: "Responsible seller.",
     codVendTec: "Technical seller.",
+    contractStart: "Contract start date, when the opportunity carries one (may be empty).",
+    contractEnd: "Contract end date, when the opportunity carries one (may be empty).",
+    origin: "Where the opportunity came from (may be empty).",
+    frozen: "Whether the opportunity is frozen (may be empty).",
+    cancelledAt: "Cancellation date, if it was cancelled (may be empty).",
+    type: "Opportunity type (may be empty).",
     items:
       "Line items (at most 50): idOppItem, codProd, quantity, unitValue, totalValue, discountValue.",
   },

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { cleanText, mapChildren, toDateText, toInt, toNumber } from "../data/sanitize.js";
+import { cleanText, mapChildren, toDateText, toFlag, toInt, toNumber } from "../data/sanitize.js";
 import type { ToolDefinition } from "./framework.js";
 
 export const MAX_OPPORTUNITY_ITEMS = 50;
@@ -27,6 +27,12 @@ const item = {
   codParc: z.number().int().nullable(),
   codVend: z.number().int().nullable(),
   codVendTec: z.number().int().nullable(),
+  contractStart: z.string().nullable(),
+  contractEnd: z.string().nullable(),
+  origin: z.string().nullable(),
+  frozen: z.boolean().nullable(),
+  cancelledAt: z.string().nullable(),
+  type: z.string().nullable(),
   items: z.array(line).nullable(),
 };
 
@@ -51,6 +57,12 @@ export const opportunityGet: ToolDefinition<typeof input, typeof item> = {
     codParc: toInt(r["CODPARC"]),
     codVend: toInt(r["CODVEND"]),
     codVendTec: toInt(r["CODVENDTEC"]),
+    contractStart: toDateText(r["DATAINICIOCONTRATO"]),
+    contractEnd: toDateText(r["DATAFIMCONTRATO"]),
+    origin: cleanText(r["ORIGEM"], 60),
+    frozen: toFlag(r["CONGELADA"]),
+    cancelledAt: toDateText(r["DATACANCELAMENTO"]),
+    type: cleanText(r["TIPOOPORTUNIDADE"], 60),
     items: mapChildren(r["items"], MAX_OPPORTUNITY_ITEMS, (l) => ({
       idOppItem: toInt(l["IDOPPI"]),
       codProd: toInt(l["CODPROD"]),
@@ -69,6 +81,12 @@ export const opportunityGet: ToolDefinition<typeof input, typeof item> = {
     "CODPARC",
     "CODVEND",
     "CODVENDTEC",
+    "DATAINICIOCONTRATO",
+    "DATAFIMCONTRATO",
+    "ORIGEM",
+    "CONGELADA",
+    "DATACANCELAMENTO",
+    "TIPOOPORTUNIDADE",
     "items.IDOPPI",
     "items.CODPROD",
     "items.QTD",
@@ -77,6 +95,15 @@ export const opportunityGet: ToolDefinition<typeof input, typeof item> = {
     "items.VLR_DESCONTO",
   ],
   cacheTtlMs: 60_000,
+  // Returned by the production add-on; the Quality add-on does not send these six (2026-12-18).
+  optionalSources: [
+    "DATAINICIOCONTRATO",
+    "DATAFIMCONTRATO",
+    "ORIGEM",
+    "CONGELADA",
+    "DATACANCELAMENTO",
+    "TIPOOPORTUNIDADE",
+  ],
   maxRecords: 1,
   summarize: (n) => (n === 0 ? "No opportunity found." : `${String(n)} opportunity found.`),
 };

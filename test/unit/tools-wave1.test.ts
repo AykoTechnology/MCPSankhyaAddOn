@@ -306,6 +306,9 @@ describe("sankhya_opportunity_get", () => {
         OPP_NOME: "Renewal",
         VLR_OPP: "1500.5",
         CODPARC: 1585,
+        CONGELADA: "N",
+        DATAINICIOCONTRATO: "2026-01-01T00:00:00",
+        ORIGEM: "Renewal",
         items: Array.from({ length: 70 }, (_, i) => ({
           IDOPPI: i + 1,
           CODPROD: 3,
@@ -317,8 +320,30 @@ describe("sankhya_opportunity_get", () => {
     const res = await call("sankhya_opportunity_get", { sfOppId: "006XX0000012345" });
     expect(get).toHaveBeenCalledWith("opportunity", { sfOppId: "006XX0000012345" });
     const [o] = items(res);
-    expect(o).toMatchObject({ idOpp: 9, value: 1500.5 });
+    expect(o).toMatchObject({
+      idOpp: 9,
+      value: 1500.5,
+      frozen: false,
+      contractStart: "2026-01-01T00:00:00",
+      origin: "Renewal",
+    });
     expect((o?.["items"] as unknown[]).length).toBe(50);
+  });
+});
+
+describe("sankhya_opportunity_get on an add-on that lacks the optional columns", () => {
+  it("returns null for them instead of failing (e.g. Quality)", async () => {
+    const { call } = await connect([{ IDOPP: 9, OPP_NOME: "Renewal", CODPARC: 1585 }]);
+    const res = await call("sankhya_opportunity_get", { idOpp: 9 });
+    expect(items(res)[0]).toMatchObject({
+      idOpp: 9,
+      contractStart: null,
+      contractEnd: null,
+      origin: null,
+      frozen: null,
+      cancelledAt: null,
+      type: null,
+    });
   });
 });
 

@@ -303,6 +303,19 @@ async function waitReady(timeoutMs = 90_000) {
 }
 
 // ---------- direct baseline against the add-on (read-only; test tooling only) ----------
+let loginRefusedReason; // once refused, never retry: repeated bad logins can lock the user
+
+/** Why the ERP refused a login: its status and (decoded) message. Never includes request data. */
+function loginReason(login) {
+  const raw = login.json?.statusMessage ?? login.json?.mensagem ?? "";
+  let msg = typeof raw === "string" ? raw : "";
+  if (/^[A-Za-z0-9+/]{8,}={0,2}$/.test(msg) && msg.length % 4 === 0) {
+    const d = Buffer.from(msg, "base64").toString("utf8");
+    if (!d.includes("\uFFFD") && !/[\u0000-\u0008\u000E-\u001F]/.test(d)) msg = d;
+  }
+  return `http ${login.status}, status=${String(login.json?.status ?? "?")}, message=${redact(msg).slice(0, 160) || "(none)"}`;
+}
+
 async function sankhyaCall(path, serviceName, session, headers, body) {
   const url = new URL(path, env.SANKHYA_BASE_URL);
   url.searchParams.set("serviceName", serviceName);
@@ -332,6 +345,8 @@ async function sankhyaCall(path, serviceName, session, headers, body) {
 }
 
 async function baseline() {
+  if (loginRefusedReason)
+    throw new Error(`login already refused (${loginRefusedReason}); not retrying`);
   const login = await sankhyaCall(
     "/mge/service.sbr",
     "MobileLoginSP.login",
@@ -342,7 +357,10 @@ async function baseline() {
     },
   );
   const session = login.json?.responseBody?.jsessionid?.$;
-  if (!session) throw new Error(`baseline login failed (http ${login.status})`);
+  if (!session) {
+    loginRefusedReason = loginReason(login);
+    throw new Error(`baseline login failed (${loginRefusedReason})`);
+  }
   const list = await sankhyaCall(
     "/aykoconnect/service.sbr",
     "AykoProductRegistrationSP.Get",
@@ -392,6 +410,8 @@ async function baseline() {
 
 /** Direct add-on Get for any service (login, one call, logout). Returns the raw rows. */
 async function directGetRows(serviceName, request) {
+  if (loginRefusedReason)
+    throw new Error(`login already refused (${loginRefusedReason}); not retrying`);
   const login = await sankhyaCall(
     "/mge/service.sbr",
     "MobileLoginSP.login",
@@ -400,7 +420,10 @@ async function directGetRows(serviceName, request) {
     { requestBody: { NOMUSU: { $: env.SANKHYA_USER }, INTERNO: { $: env.SANKHYA_PASSWORD } } },
   );
   const session = login.json?.responseBody?.jsessionid?.$;
-  if (!session) throw new Error(`direct login failed (http ${login.status})`);
+  if (!session) {
+    loginRefusedReason = loginReason(login);
+    throw new Error(`direct login failed (${loginRefusedReason})`);
+  }
   try {
     const r = await sankhyaCall(
       "/aykoconnect/service.sbr",
@@ -500,6 +523,8 @@ const WAVE1 = [
 ];
 
 async function directProducts(codes) {
+  if (loginRefusedReason)
+    throw new Error(`login already refused (${loginRefusedReason}); not retrying`);
   const login = await sankhyaCall(
     "/mge/service.sbr",
     "MobileLoginSP.login",
@@ -508,7 +533,10 @@ async function directProducts(codes) {
     { requestBody: { NOMUSU: { $: env.SANKHYA_USER }, INTERNO: { $: env.SANKHYA_PASSWORD } } },
   );
   const session = login.json?.responseBody?.jsessionid?.$;
-  if (!session) throw new Error(`direct login failed (http ${login.status})`);
+  if (!session) {
+    loginRefusedReason = loginReason(login);
+    throw new Error(`direct login failed (${loginRefusedReason})`);
+  }
   const out = [];
   try {
     for (const code of codes) {
@@ -803,7 +831,9 @@ async function scenario() {
       const rows = await directGetRows(service, toRequest(code));
       const present = columnNames(rows).filter((c) => !BLOCKED.test(c));
       const have = new Set(present);
-      const missing = entry.sources.filter((c) => !have.has(c));
+      const optional = new Set(entry.optionalSources ?? []);
+      const missing = entry.sources.filter((c) => !have.has(c) && !optional.has(c));
+      const absentOptional = entry.sources.filter((c) => !have.has(c) && optional.has(c));
       const r = await callTool(tool, toArgs(code));
       allBodies.push(r.json);
       const ok = !r.json?.result?.isError && (sc(r)?.items?.length ?? 0) >= 1;
@@ -813,6 +843,7 @@ async function scenario() {
         addonColumns: present,
         projectedSources: entry.sources,
         missingSources: missing,
+        absentOptionalSources: absentOptional,
         mcp: r.json?.result,
         ms: r.ms,
       });
@@ -823,7 +854,7 @@ async function scenario() {
         ok && missing.length === 0,
         ok
           ? missing.length === 0
-            ? `${sc(r).items.length} item(s), ${present.length} add-on columns, all sources present`
+            ? `${sc(r).items.length} item(s), ${present.length} add-on columns, all sources present${absentOptional.length ? ` (optional absent here: ${absentOptional.join(", ")})` : ""}`
             : `missing columns: ${missing.join(", ")}`
           : `error/empty: ${text(r).slice(0, 120)}`,
       );

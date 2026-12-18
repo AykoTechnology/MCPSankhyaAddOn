@@ -18,7 +18,8 @@ export class ToolError extends Error {
 
 /** Upstream rejected the session (expired/invalid). Triggers a single re-login. */
 export class SessionExpiredError extends Error {
-  constructor() {
+  /** `detail` is for logs only (the ERP's own wording), like ToolError.detail. */
+  constructor(readonly detail?: string) {
     super("Sankhya session expired");
     this.name = "SessionExpiredError";
   }
