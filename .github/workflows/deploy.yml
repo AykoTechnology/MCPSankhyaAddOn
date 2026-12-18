@@ -40,8 +40,22 @@ jobs:
     environment: production
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
+      # actions/checkout runs `git init` with the default object format and cannot fetch from this repository,
+      # which uses SHA-256 object ids (it fails with "couldn't find remote ref"). Same result, no credential kept:
+      # the token travels in the environment of one command, never in argv or in .git/config.
+      - name: Check out (SHA-256 repository)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init --quiet --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
+          AUTH="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$AUTH"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH" \
+            git -c protocol.version=2 fetch --no-tags --prune --depth=1 origin "+${GITHUB_SHA}:refs/remotes/origin/checkout"
+          git checkout --quiet --detach refs/remotes/origin/checkout
 
       # Inputs reach the shell only through env, never interpolated into the script.
       - name: Validate the digests
