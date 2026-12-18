@@ -108,7 +108,7 @@ contrário, deixar o agente encadear tools simples.
 | Resource | `sankhya://glossary` | Glossário: entidades, chaves, convenções de resultado e orientação de uso. Sem dados de cliente; igual para todos. Implementado |
 | Resource | `sankhya://fields/{tool}` | Significado dos campos que a tool devolve **para o usuário** (só campos concedidos, com máscaras e limite); tool não concedida responde como inexistente. Implementado |
 | Resource template (adiado) | `sankhya://parceiro/{codParc}` | Mesmo conteúdo da tool, para clientes que anexam contexto por URI |
-| Prompt | `customer_360` | Roteiro: identificar parceiro → contatos → contratos → oportunidades, citando fontes |
+| Prompt | `customer_360` | Roteiro: identificar parceiro → contatos → vendedor → contratos/oportunidades **que o usuário informar** (não há listagem por cliente), citando fontes. Só aparece para quem tem `sankhya_partner_get`; os passos usam apenas as tools do usuário. Argumentos validados (`codParc` ou `document`). Implementado |
 | Prompt | `integration_event_diagnosis` | Roteiro para explicar falha de um `eventId` à equipe |
 
 ## Formato de saída (exemplo)

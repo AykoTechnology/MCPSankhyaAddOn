@@ -1,5 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { z } from "zod";
+import { z } from "zod";
 import type { Grants } from "../policy/grants.js";
 import { type ToolDefinition, type ToolDeps, registerTool } from "./framework.js";
 import { businessGroupGet } from "./business-group.js";
@@ -16,6 +16,8 @@ export interface ToolEntry {
   /** Output columns the tool can return; a profile may only pick among these. */
   columns: readonly string[];
   maxRecords: number;
+  /** Zod object of the tool input, for tests and the evaluation dataset checks. */
+  inputSchema: z.ZodObject<z.ZodRawShape>;
   /** ERP columns read by the projection (see ToolDefinition.sources). */
   sources: readonly string[];
   /** Projection exposed for tests and column-coverage checks (input is not validated here). */
@@ -30,6 +32,7 @@ function entry<S extends z.ZodRawShape, I extends z.ZodRawShape>(
     name: def.name,
     columns: Object.keys(def.item),
     maxRecords: def.maxRecords,
+    inputSchema: z.object(def.input),
     sources: def.sources,
     project: (record, input) => def.project(record, input as z.infer<z.ZodObject<S>>),
     register(server, deps, grants) {

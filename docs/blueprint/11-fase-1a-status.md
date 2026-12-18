@@ -88,12 +88,21 @@ o filtro `phone` depende de o add-on casar por outro campo: validar com um núme
 - `sankhya://fields/{tool}`: significado de cada campo **que o usuário recebe** (campos concedidos,
   máscaras e limite do perfil). Tool não concedida responde como inexistente (sem enumeração).
 - Um teste garante que a documentação de campos cobre exatamente as colunas de cada tool.
-- Runner E2E: casos R01 e R02. O prompt `customer_360` e o resource `sankhya://parceiro/{codParc}`
-  seguem pendentes.
+- Runner E2E: casos R01 e R02. O resource `sankhya://parceiro/{codParc}` segue adiado.
+
+## Fatia 6 — prompt `customer_360` e conjunto de avaliações
+- **Prompt `customer_360`** (`codParc` ou `document`): roteiro parceiro (+contatos) → vendedor → contratos e
+  oportunidades **informados pelo usuário** (não há listagem por cliente; o prompt manda pedir os
+  números). Só é oferecido a quem tem `sankhya_partner_get` e cita apenas as tools do usuário.
+  Argumentos validados antes de entrar no texto (sem injeção por argumento).
+- **Evals** (`evals/wave1.json`, 35 casos): seleção de tool, encadeamento, recusas (listagem, escrita,
+  holerite, salário, senha), esclarecimento, injeção via texto do ERP, privacidade e o prompt.
+  Teste de CI valida a coerência do dataset com os schemas reais; a execução com modelo é manual
+  (`prompts/evals-run.md`, critérios e metas em `docs/testing/evals.md`).
 
 ## Ainda na Fase 1A
-OpenTelemetry (traces e métricas, auditoria separada), prompt `customer_360`, runbooks 1–4 e
-conjunto inicial de avaliações com LLM.
+OpenTelemetry (traces e métricas, auditoria separada) e os runbooks 1–4. Executar as evals com um
+modelo no Quality e registrar o resultado.
 
 ## Fase 1B
 UI de gestão (ADR-0008).
