@@ -1,7 +1,8 @@
 # 16 — Plano: backup e restauração do PostgreSQL
 
-**Estado: plano, nada implementado.** Este é o bloqueador de go-live n.º 1 de [15](15-checklist-go-live.md): o
-chart ([14](14-plano-helm-arc.md)) cria o PostgreSQL, mas não faz backup. O plano diz **o que** proteger, **quanto**
+**Estado: plano, nada implementado. Pendência sem bloqueio na etapa de testes em produção; bloqueia o uso real**
+(decisão de 2026-12-18, com as condições em [15](15-checklist-go-live.md)). O chart ([14](14-plano-helm-arc.md))
+cria o PostgreSQL, mas não faz backup. O plano diz **o que** proteger, **quanto**
 perder é aceitável, **como** fazer, o que muda no código e como provar que funciona. Há decisões que só vocês
 tomam (seção 9): o plano traz uma recomendação para cada uma.
 
@@ -155,7 +156,7 @@ Os itens 1 a 7 são código e documentação e eu posso fazer; o 8 e a escolha d
 5. **O cluster tem CSI com `VolumeSnapshot`?** E existe uma ferramenta de backup padrão (Velero, Kasten)?
 6. **Imagem de backup própria** (recomendado) ou imagens públicas por digest?
 
-## 10. Critérios de aceite (fecham o bloqueador de [15](15-checklist-go-live.md))
+## 10. Critérios de aceite (fecham a pendência de [15](15-checklist-go-live.md), seção 0.1)
 
 - [ ] O CronJob rodou por 7 dias seguidos sem falha, com os alertas testados (provocando uma falha).
 - [ ] Um objeto foi baixado, o SHA-256 conferido e a decifra feita **fora do cluster** com a chave privada.

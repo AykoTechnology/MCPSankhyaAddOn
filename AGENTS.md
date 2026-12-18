@@ -71,5 +71,5 @@ upgrades migrate in `pre-upgrade`. Never apply the output of `helm template` (it
 It only reads key NAMES of the hand-made Secrets, never values. A new kind in the chart needs the `Role` in
 `deploy/arc/rbac.yaml` extended in the same change (a test enforces it). Changes here need `test/unit/helm.test.ts`,
 `test/unit/deploy-workflow.test.ts` and `test/unit/k8s-secrets.test.ts` updated. Never applied to a cluster yet;
-no backup of the in-cluster PostgreSQL (a go-live blocker). See `docs/blueprint/14-plano-helm-arc.md`, section 7.
+no backup of the in-cluster PostgreSQL (pending: not a blocker for the first production test stage, a blocker for real use; conditions in `docs/blueprint/15-checklist-go-live.md`). See `docs/blueprint/14-plano-helm-arc.md`, section 7.
 

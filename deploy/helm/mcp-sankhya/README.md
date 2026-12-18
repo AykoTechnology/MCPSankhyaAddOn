@@ -75,7 +75,7 @@ continua migrando. Um DBA cria os papéis (`deploy/db/README.md`) e **você** cr
 `migrate-db` (chave `DATABASE_URL`, um login cada, `sslmode=require`).
 
 ## Limites conhecidos
-- **Sem backup** do PostgreSQL do chart: bloqueador para produção (backup cifrado e teste de restauração).
+- **Sem backup** do PostgreSQL do chart: pendente, sem bloqueio na etapa de testes em produção; bloqueia o uso real (backup cifrado e teste de restauração). Condições em `docs/blueprint/15-checklist-go-live.md`.
 - A senha do superusuário `postgres` só vale na criação do volume; trocá-la é manual.
 - A saída da UI até o Entra depende de `networkPolicy.admin.graphEgress` (NetworkPolicy filtra por IP).
 - `helm uninstall` **não** apaga o volume nem os Secrets do banco (de propósito).
