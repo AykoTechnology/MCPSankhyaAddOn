@@ -92,4 +92,29 @@ describe("http transport", () => {
     };
     expect(called.result.structuredContent.items[0]?.codProd).toBe(5);
   });
+
+  it("serves the glossary and the user's fields over HTTP, and refuses them without a token", async () => {
+    const base = await start();
+    const rpcBody = (method: string, params?: object) =>
+      JSON.stringify({ jsonrpc: "2.0", id: 9, method, params });
+    const glossary = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: authed(),
+      body: rpcBody("resources/read", { uri: "sankhya://glossary" }),
+    });
+    const text = (await glossary.json()) as { result: { contents: { text: string }[] } };
+    expect(text.result.contents[0]?.text).toContain("Sankhya glossary");
+    const fields = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: authed(),
+      body: rpcBody("resources/read", { uri: "sankhya://fields/sankhya_product_get" }),
+    });
+    expect(JSON.stringify(await fields.json())).toContain("Product code");
+    const anonymous = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: MCP_HEADERS,
+      body: rpcBody("resources/read", { uri: "sankhya://glossary" }),
+    });
+    expect(anonymous.status).toBe(401);
+  });
 });

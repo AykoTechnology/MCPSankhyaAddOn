@@ -921,6 +921,24 @@ async function scenario() {
     get.status === 405,
     `http ${get.status}`,
   );
+  const glossary = await rpc("resources/read", { uri: "sankhya://glossary" });
+  const glossaryText = glossary.json?.result?.contents?.[0]?.text ?? "";
+  record(
+    "R01",
+    "glossary resource is served and carries no secrets",
+    "text with the glossary, no key/token/session",
+    glossaryText.includes("Sankhya glossary") &&
+      !/x-api-key|mgeSession|mcp_[A-Za-z0-9_-]{20,}/i.test(glossaryText),
+    `http ${glossary.status}, ${glossaryText.length} chars`,
+  );
+  const fieldsRes = await rpc("resources/read", { uri: "sankhya://fields/sankhya_product_get" });
+  record(
+    "R02",
+    "fields resource describes the product tool for the caller",
+    "mentions codProd",
+    JSON.stringify(fieldsRes.json?.result ?? {}).includes("codProd"),
+    `http ${fieldsRes.status}`,
+  );
   const noAuthBody = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
   const noToken = await rawRequest("/mcp", {
     method: "POST",

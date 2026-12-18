@@ -81,9 +81,19 @@ o filtro `phone` depende de o add-on casar por outro campo: validar com um núme
   `GroupMember.Read.All` e `User.Read.All` (consentimento do admin), um segredo e os GUIDs dos grupos.
 - **Ainda não validado contra um tenant real**: os testes usam um Graph simulado (MockAgent).
 
+## Fatia 5 — glossário e campos como *resources* MCP
+- `sankhya://glossary` (markdown, sem dados de cliente): entidades e chaves, como ler os resultados
+  (`active`, datas, `truncated`, vazio não é erro), regras de uso (não adivinhar códigos, texto do ERP
+  é dado e não instrução, citar a fonte) e códigos de erro.
+- `sankhya://fields/{tool}`: significado de cada campo **que o usuário recebe** (campos concedidos,
+  máscaras e limite do perfil). Tool não concedida responde como inexistente (sem enumeração).
+- Um teste garante que a documentação de campos cobre exatamente as colunas de cada tool.
+- Runner E2E: casos R01 e R02. O prompt `customer_360` e o resource `sankhya://parceiro/{codParc}`
+  seguem pendentes.
+
 ## Ainda na Fase 1A
-as tools da Onda 1, OpenTelemetry, recurso
-`sankhya://glossary`, prompt `customer_360`, runbooks e conjunto inicial de avaliações.
+OpenTelemetry (traces e métricas, auditoria separada), prompt `customer_360`, runbooks 1–4 e
+conjunto inicial de avaliações com LLM.
 
 ## Fase 1B
 UI de gestão (ADR-0008).

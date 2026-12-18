@@ -15,6 +15,7 @@ export interface ToolEntry {
   name: string;
   /** Output columns the tool can return; a profile may only pick among these. */
   columns: readonly string[];
+  maxRecords: number;
   /** ERP columns read by the projection (see ToolDefinition.sources). */
   sources: readonly string[];
   /** Projection exposed for tests and column-coverage checks (input is not validated here). */
@@ -28,6 +29,7 @@ function entry<S extends z.ZodRawShape, I extends z.ZodRawShape>(
   return {
     name: def.name,
     columns: Object.keys(def.item),
+    maxRecords: def.maxRecords,
     sources: def.sources,
     project: (record, input) => def.project(record, input as z.infer<z.ZodObject<S>>),
     register(server, deps, grants) {
