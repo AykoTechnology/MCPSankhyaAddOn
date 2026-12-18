@@ -44,7 +44,7 @@ describe("release pipeline", () => {
 
   it("pins the vulnerability scanner by commit: the tag it used to name did not exist and broke the job at setup", () => {
     expect(raw).toMatch(/aquasecurity\/trivy-action@[a-f0-9]{40}\b/);
-    expect(raw).not.toMatch(/aquasecurity\/trivy-action@\d/);
+    expect(raw).not.toMatch(/aquasecurity\/trivy-action@[0-9.]+(\s|$)/m);
   });
 
   it("installs helm in the verify job, so the chart is rendered by the tests and not skipped", () => {
