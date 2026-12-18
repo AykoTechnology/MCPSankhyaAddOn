@@ -198,6 +198,7 @@ describe("configuration", () => {
     AYKO_API_KEY: "key",
     DATABASE_URL: "postgres://u:p@db/x",
     MCP_ENV: "prd",
+    AUDIT_HMAC_KEY: "0123456789abcdef0123456789abcdef",
   };
 
   it("is off by default and needs no exporter settings", () => {

@@ -111,3 +111,5 @@ senha/chave/token do arquivo `.env` e **aborta sem gerar o pacote** se encontrar
 Manual: `node scripts/e2e/run.mjs --target quality` (e depois `--target dev`).
 Assistida por agente local (Claude CLI ou Antigravity): use
 [`prompts/e2e-evidence.md`](../../prompts/e2e-evidence.md).
+
+> Execução em produção (somente leitura, com travas extras): [production-run.md](production-run.md).

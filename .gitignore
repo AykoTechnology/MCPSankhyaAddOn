@@ -4,5 +4,6 @@ coverage/
 .env
 .env.*
 !config/.env.example
+!config/.env.production.example
 *.log
 evidence/

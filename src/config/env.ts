@@ -135,6 +135,8 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
   if (e.MCP_ENV !== "dev") {
     if (!e.DATABASE_URL) throw new Error("DATABASE_URL is required outside MCP_ENV=dev.");
     if (e.MCP_DEV_TOKEN) throw new Error("MCP_DEV_TOKEN is only accepted with MCP_ENV=dev.");
+    // Without a stable key the audit hashes change on every restart and "who looked up X" breaks.
+    if (!e.AUDIT_HMAC_KEY) throw new Error("AUDIT_HMAC_KEY is required outside MCP_ENV=dev.");
   }
   if (e.MCP_DEV_TOKEN !== undefined && !/^mcp_[A-Za-z0-9_-]{43,}$/.test(e.MCP_DEV_TOKEN)) {
     throw new Error("MCP_DEV_TOKEN must look like a token: mcp_ + 43 or more URL-safe characters.");

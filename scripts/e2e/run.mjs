@@ -36,10 +36,25 @@ const arg = (name, fallback) => {
 const flag = (name) => argv.includes(`--${name}`);
 
 const target = arg("target");
-const ENV_FILES = { dev: ".env.development", quality: ".env.quality" };
+const ENV_FILES = {
+  dev: ".env.development",
+  quality: ".env.quality",
+  production: ".env.production",
+};
 if (!ENV_FILES[target]) {
   console.error(
-    "Usage: node scripts/e2e/run.mjs --target dev|quality [--env-file F] [--mode docker|node] [--image REF] [--build-local] [--port 18080] [--codprod N] [--reference R] [--skip-baseline] [--out DIR]",
+    "Usage: node scripts/e2e/run.mjs --target dev|quality|production [--confirm-production] [--env-file F] [--mode docker|node] [--image REF] [--build-local] [--port 18080] [--codprod N] [--reference R] [--skip-baseline] [--out DIR]",
+  );
+  process.exit(2);
+}
+// Production is read-only like the others, but it is the real ERP: it needs an explicit
+// confirmation and explicit product codes, never runs the unfiltered baseline, keeps no raw
+// responses in the evidence and uses a lighter load. See docs/testing/production-run.md.
+const production = target === "production";
+if (production && (!flag("confirm-production") || !String(arg("codprod", "")).trim())) {
+  console.error(
+    "Production run: pass --confirm-production and --codprod <known product codes>.\n" +
+      "It only issues read-only Get calls, never the unfiltered baseline, and stores no raw responses.",
   );
   process.exit(2);
 }
@@ -93,9 +108,14 @@ const redact = (text) => {
     .replace(/("jsessionid"\s*:\s*\{\s*"\$"\s*:\s*")[^"]+/gi, "$1[REDACTED]");
 };
 
+// Lighter load on the real production ERP.
+const SEQ_CALLS = production ? 4 : 8;
+const PAR_CALLS = production ? 4 : 12;
+
 // ---------- evidence helpers ----------
 mkdirSync(join(outDir, "raw"), { recursive: true });
 const save = (name, data) => {
+  if (production && name.startsWith("raw/")) return; // no business data in production evidence
   const body = typeof data === "string" ? data : JSON.stringify(data, null, 2);
   writeFileSync(join(outDir, name), redact(body));
 };
@@ -975,7 +995,7 @@ async function scenario() {
   if (haveData) {
     const lat = [];
     let okSeq = 0;
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < SEQ_CALLS; i++) {
       const x = await callTool("sankhya_product_get", { codProd: Number(data.codProd) });
       lat.push(x.ms);
       if (!x.json?.result?.isError) okSeq++;
@@ -983,24 +1003,24 @@ async function scenario() {
     const p95 = quantile(lat, 0.95);
     record(
       "P01",
-      "8 sequential calls succeed; p95 within SLO (2500 ms, ERP healthy)",
-      "8/8 ok and p95 <= 2500ms",
-      okSeq === 8 && p95 <= 2500,
-      `ok=${okSeq}/8 p50=${quantile(lat, 0.5)}ms p95=${p95}ms`,
+      `${SEQ_CALLS} sequential calls succeed; p95 within SLO (2500 ms, ERP healthy)`,
+      `${SEQ_CALLS}/${SEQ_CALLS} ok and p95 <= 2500ms`,
+      okSeq === SEQ_CALLS && p95 <= 2500,
+      `ok=${okSeq}/${SEQ_CALLS} p50=${quantile(lat, 0.5)}ms p95=${p95}ms`,
       { latenciesMs: lat },
     );
     const par = await Promise.all(
-      Array.from({ length: 12 }, () =>
+      Array.from({ length: PAR_CALLS }, () =>
         callTool("sankhya_product_get", { codProd: Number(data.codProd) }),
       ),
     );
     const okPar = par.filter((x) => !x.json?.result?.isError).length;
     record(
       "P02",
-      "12 concurrent calls are served without 5xx (bulkhead 8 + queue)",
-      "12/12 ok",
-      okPar === 12 && par.every((x) => x.status === 200),
-      `ok=${okPar}/12 max=${Math.max(...par.map((x) => x.ms))}ms`,
+      `${PAR_CALLS} concurrent calls are served without 5xx (bulkhead 8 + queue)`,
+      `${PAR_CALLS}/${PAR_CALLS} ok`,
+      okPar === PAR_CALLS && par.every((x) => x.status === 200),
+      `ok=${okPar}/${PAR_CALLS} max=${Math.max(...par.map((x) => x.ms))}ms`,
     );
   }
   return results.length;

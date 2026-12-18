@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { loadConfig } from "../../src/config/env.js";
 import { testConfig } from "../helpers.js";
 
 describe("config", () => {
@@ -44,5 +46,74 @@ describe("phase 1 configuration", () => {
   it("requires DATABASE_URL outside dev and a well-formed dev token", () => {
     expect(() => testConfig({ MCP_ENV: "prd" })).toThrow(/DATABASE_URL/);
     expect(() => testConfig({ MCP_DEV_TOKEN: "weak" })).toThrow(/must look like a token/);
+  });
+
+  it("requires a stable audit key outside dev", () => {
+    const base = {
+      MCP_ENV: "prd",
+      SANKHYA_BASE_URL: "https://erp.test",
+      SANKHYA_USER: "svc",
+      SANKHYA_PASSWORD: "pw",
+      AYKO_API_KEY: "key",
+      DATABASE_URL: "postgres://u:p@db/x",
+    };
+    expect(() => loadConfig(base)).toThrow(/AUDIT_HMAC_KEY/);
+    expect(loadConfig({ ...base, AUDIT_HMAC_KEY: "0123456789abcdef0123456789abcdef" }).env).toBe(
+      "prd",
+    );
+  });
+});
+
+describe("production template (config/.env.production.example)", () => {
+  const file = readFileSync("config/.env.production.example", "utf8");
+  const assigned = new Map<string, string>();
+  for (const line of file.split("\n")) {
+    const m = /^([A-Z][A-Z0-9_]*)=([^#]*)/.exec(line);
+    if (m?.[1]) assigned.set(m[1], (m[2] ?? "").trim());
+  }
+  const GUID = "11111111-1111-1111-1111-111111111111";
+  const FILLED = {
+    DATABASE_URL: "postgres://u:p@db.example.com:5432/mcp?sslmode=require",
+    SANKHYA_USER: "svc_read",
+    SANKHYA_PASSWORD: "placeholder-password",
+    AYKO_API_KEY: "placeholder-api-key",
+    AUDIT_HMAC_KEY: "0123456789abcdef0123456789abcdef",
+    ENTRA_TENANT_ID: GUID,
+    ENTRA_CLIENT_ID: GUID,
+    ENTRA_CLIENT_SECRET: "placeholder-secret",
+    ENTRA_GROUP_IDS: GUID,
+  };
+
+  it("documents every variable the configuration reads, except the dev-only ones", () => {
+    const source = readFileSync("src/config/env.ts", "utf8");
+    const known = [...source.matchAll(/^\s{2}([A-Z][A-Z0-9_]+):\s*z\./gm)].map((m) => m[1] ?? "");
+    const devOnly = new Set(["MCP_DEV_TOKEN", "SANKHYA_ALLOW_INSECURE_HTTP"]);
+    const missing = known.filter((k) => !devOnly.has(k) && !assigned.has(k));
+    expect(missing).toEqual([]);
+  });
+
+  it("boots once the placeholders are filled in, with production safeguards on", () => {
+    const cfg = loadConfig({ ...Object.fromEntries(assigned), ...FILLED });
+    expect(cfg.env).toBe("prd");
+    expect(cfg.sankhya.baseUrl.protocol).toBe("https:");
+    expect(cfg.entra?.groupIds).toEqual([GUID]);
+    expect(cfg.telemetry.otlpEndpoint).toMatch(/^https:/);
+    expect(cfg.telemetry.auditLogFile).toBeDefined();
+    expect(cfg.disabledTools).toEqual([]);
+  });
+
+  it("contains no real-looking secret and never enables the dev-only switches", () => {
+    for (const secret of [
+      "DATABASE_URL",
+      "SANKHYA_USER",
+      "SANKHYA_PASSWORD",
+      "AYKO_API_KEY",
+      "AUDIT_HMAC_KEY",
+      "ENTRA_CLIENT_SECRET",
+      "OTEL_EXPORTER_OTLP_HEADERS",
+    ]) {
+      expect(assigned.get(secret), secret).toBe("");
+    }
+    expect(file).not.toMatch(/^MCP_DEV_TOKEN=|^SANKHYA_ALLOW_INSECURE_HTTP=/m);
   });
 });
