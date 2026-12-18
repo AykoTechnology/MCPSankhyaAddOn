@@ -64,8 +64,25 @@ o filtro `phone` depende de o add-on casar por outro campo: validar com um núme
   efetivo é N vezes maior; um armazenamento compartilhado fica para depois.
 - 114 testes passam. O runner E2E sobe com limites altos e cache desligado para medir o ERP real.
 
+## Fatia 4 — sincronização com o Entra ID
+- **Fonte da verdade de quem pode usar:** pertencer a um dos grupos em `ENTRA_GROUP_IDS`
+  (membros transitivos, via Microsoft Graph, fluxo *client credentials*). O **que** cada um vê
+  continua nos perfis (atribuição por usuário ou por **grupo do Entra**, `assign --group`).
+- **A cada 5 min** (configurável, com jitter) e sob demanda: `node dist/cli/admin.js entra-sync [--dry-run]`
+  (imprime só contagens, nunca nomes).
+- Cria/atualiza usuários (identidade = `oid`, UPN pode mudar), espelha os grupos, **desativa quem saiu
+  dos grupos ou teve a conta desativada e revoga os tokens**. Quem volta é reativado **só se o
+  sync o desativou** (`disabled_reason`, migração 002); decisão de administrador nunca é desfeita.
+- **Travas:** erro ao ler o Graph aborta sem alterar nada; diretório vazio não desativa todos;
+  limite de desativação em massa (50 % por padrão, a partir de 3 usuários); sem execuções sobrepostas.
+- **Segurança do cliente Graph:** `nextLink` só vale no host do Graph (o token não sai de lá),
+  IDs de grupo validados como GUID, erros mostram só o status HTTP (nunca segredo nem token).
+- **Pré-requisito externo:** registro de app no Entra com permissões de aplicativo
+  `GroupMember.Read.All` e `User.Read.All` (consentimento do admin), um segredo e os GUIDs dos grupos.
+- **Ainda não validado contra um tenant real**: os testes usam um Graph simulado (MockAgent).
+
 ## Ainda na Fase 1A
-Sincronização Entra (Graph) atrás de uma interface, as tools da Onda 1, OpenTelemetry, recurso
+as tools da Onda 1, OpenTelemetry, recurso
 `sankhya://glossary`, prompt `customer_360`, runbooks e conjunto inicial de avaliações.
 
 ## Fase 1B

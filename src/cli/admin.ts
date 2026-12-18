@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { AdminError, AdminService, type ProfileToolInput } from "../admin/service.js";
+import { Agent } from "undici";
+import { loadEntraConfig } from "../config/env.js";
+import { DirectoryError, GraphDirectory } from "../entra/directory.js";
+import { EntraSync, SyncGuardError } from "../entra/sync.js";
 import { openPostgres } from "../db/db.js";
 import { migrate } from "../db/migrate.js";
 import { toolCatalog } from "../tools/catalog.js";
@@ -16,6 +20,7 @@ const USAGE = `Usage: node dist/cli/admin.js <command> [options]   (needs DATABA
   token-list    --user ID
   token-revoke  --id TOKEN_ID
   user-disable  --user ID
+  entra-sync    [--dry-run]     (needs ENTRA_*; prints counts only)
 `;
 
 const ACTOR = `cli:${process.env["USER"] ?? "unknown"}`;
@@ -37,6 +42,7 @@ async function main(): Promise<void> {
       label: { type: "string" },
       days: { type: "string" },
       id: { type: "string" },
+      "dry-run": { type: "boolean" },
     },
   });
   const need = (v: string | undefined, flag: string): string => {
@@ -111,6 +117,35 @@ async function main(): Promise<void> {
         await admin.setUserStatus(need(values.user, "user"), "disabled", ACTOR);
         result = { ok: true };
         break;
+      case "entra-sync": {
+        const entra = loadEntraConfig();
+        if (!entra)
+          throw new AdminError(
+            "Set ENTRA_TENANT_ID, ENTRA_CLIENT_ID, ENTRA_CLIENT_SECRET and ENTRA_GROUP_IDS.",
+          );
+        const agent = new Agent({ connections: 2 });
+        try {
+          const sync = new EntraSync(
+            db,
+            admin,
+            new GraphDirectory({
+              tenantId: entra.tenantId,
+              clientId: entra.clientId,
+              clientSecret: entra.clientSecret,
+              dispatcher: agent,
+            }),
+            {
+              tenantId: entra.tenantId,
+              groupIds: entra.groupIds,
+              maxDisablePercent: entra.maxDisablePercent,
+            },
+          );
+          result = await sync.run({ dryRun: values["dry-run"] === true });
+        } finally {
+          await agent.close();
+        }
+        break;
+      }
       default:
         process.stderr.write(USAGE);
         process.exitCode = 2;
@@ -123,6 +158,14 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  process.stderr.write(`${error instanceof AdminError ? error.message : "Command failed."}\n`);
+  process.stderr.write(
+    `${
+      error instanceof AdminError ||
+      error instanceof SyncGuardError ||
+      error instanceof DirectoryError
+        ? error.message
+        : "Command failed."
+    }\n`,
+  );
   process.exitCode = 1;
 });

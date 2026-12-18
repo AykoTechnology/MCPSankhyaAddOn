@@ -63,9 +63,18 @@ export class AdminService {
   }
 
   /** Mirrors Entra: a disabled/removed account stops authenticating within the cache TTL. */
-  async setUserStatus(userId: string, status: "active" | "disabled", actor: string): Promise<void> {
-    await this.db.query("update users set status = $2 where id::text = $1", [userId, status]);
-    await this.audit(actor, "user.status", userId, { status });
+  async setUserStatus(
+    userId: string,
+    status: "active" | "disabled",
+    actor: string,
+    reason: "entra" | "admin" = "admin",
+  ): Promise<void> {
+    await this.db.query("update users set status = $2, disabled_reason = $3 where id::text = $1", [
+      userId,
+      status,
+      status === "disabled" ? reason : null,
+    ]);
+    await this.audit(actor, "user.status", userId, { status, reason });
     this.onChange();
   }
 

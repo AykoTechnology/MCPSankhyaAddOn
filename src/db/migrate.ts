@@ -72,6 +72,14 @@ create table audit_log (
 );
 `,
   },
+  {
+    id: "002_user_disabled_reason",
+    sql: `
+-- Why a user is disabled: only Entra-driven disables are lifted automatically by the sync;
+-- an administrator's decision is never overridden by it.
+alter table users add column disabled_reason text check (disabled_reason in ('entra', 'admin'));
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<string[]> {
