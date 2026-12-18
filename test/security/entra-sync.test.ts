@@ -1,13 +1,13 @@
 import { MockAgent } from "undici";
 import { describe, expect, it } from "vitest";
-import { loadEntraConfig } from "../../src/config/env.js";
+import { loadEntraConfig } from "../../src/entra/config.js";
 import {
   DirectoryError,
   GraphDirectory,
   StaticDirectory,
   type DirectoryUser,
 } from "../../src/entra/directory.js";
-import { EntraSync, SyncGuardError } from "../../src/entra/sync.js";
+import { EntraSync, LeaseHeldError, SyncGuardError } from "../../src/entra/sync.js";
 import { makeAuthApp } from "../helpers.js";
 
 const TENANT = "11111111-1111-1111-1111-111111111111";
@@ -211,6 +211,106 @@ describe("EntraSync", () => {
     s.set([person(1, { groups: [G_ADMINS] })]);
     await s.sync.run();
     expect((await s.auth.authenticate(token.token))?.grants.size).toBe(0);
+  });
+});
+
+describe("EntraSync lease (several replicas)", () => {
+  const options = { tenantId: TENANT, groupIds: [G_USERS], maxDisablePercent: 50 };
+  const gated = () => {
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let entered!: () => void;
+    const started = new Promise<void>((r) => (entered = r));
+    const directory = {
+      fetchMembers: async (g: readonly string[]) => {
+        entered();
+        await gate;
+        return new StaticDirectory([person(1)]).fetchMembers(g);
+      },
+    };
+    return { directory, open, started };
+  };
+  const plain = new StaticDirectory([person(1)]);
+
+  it("lets one replica sync at a time and the other one in as soon as it is done", async () => {
+    const t = await makeAuthApp();
+    const a = gated();
+    const first = new EntraSync(t.db, t.admin, a.directory, options);
+    const second = new EntraSync(t.db, t.admin, plain, options);
+    const running = first.run();
+    await a.started;
+    await expect(second.run()).rejects.toBeInstanceOf(LeaseHeldError);
+    expect(await t.db.query("select 1 from users")).toHaveLength(0);
+    a.open();
+    await running;
+    expect((await second.run()).membersSeen).toBe(1);
+  });
+
+  it("is not a failure for the loop: a replica that loses the lease logs nothing as an error", async () => {
+    const t = await makeAuthApp();
+    const a = gated();
+    const lines: string[] = [];
+    const logger = {
+      info: () => undefined,
+      error: (_o: unknown, m: string) => void lines.push(m),
+      debug: (m: string) => void lines.push(`debug:${m}`),
+    };
+    const first = new EntraSync(t.db, t.admin, a.directory, options);
+    const second = new EntraSync(t.db, t.admin, plain, options, logger as never);
+    const running = first.run();
+    await a.started;
+    await second.run().catch(() => undefined);
+    expect(lines.some((l) => l.includes("failed"))).toBe(false);
+    a.open();
+    await running;
+  });
+
+  it("does not need the lease for a dry run", async () => {
+    const t = await makeAuthApp();
+    const a = gated();
+    const first = new EntraSync(t.db, t.admin, a.directory, options);
+    const second = new EntraSync(t.db, t.admin, plain, options);
+    const running = first.run();
+    await a.started;
+    expect((await second.run({ dryRun: true })).dryRun).toBe(true);
+    a.open();
+    await running;
+  });
+
+  it("takes over a lease that has expired (a crashed replica does not block the others)", async () => {
+    const t = await makeAuthApp();
+    await t.db.query(
+      "insert into sync_leases (name, holder, expires_at) values ('entra-sync', 'dead-replica', now() - interval '1 minute')",
+    );
+    const sync = new EntraSync(t.db, t.admin, plain, options);
+    expect((await sync.run()).created).toBe(1);
+    const [row] = await t.db.query<{ holder: string }>(
+      "select holder from sync_leases where name = 'entra-sync'",
+    );
+    expect(row?.holder).not.toBe("dead-replica");
+  });
+
+  it("never takes a lease that is still valid", async () => {
+    const t = await makeAuthApp();
+    await t.db.query(
+      "insert into sync_leases (name, holder, expires_at) values ('entra-sync', 'other', now() + interval '5 minutes')",
+    );
+    const sync = new EntraSync(t.db, t.admin, plain, options);
+    await expect(sync.run()).rejects.toBeInstanceOf(LeaseHeldError);
+    expect(await t.db.query("select 1 from users")).toHaveLength(0);
+  });
+
+  it("releases the lease when the run fails, so the next attempt is not locked out", async () => {
+    const t = await makeAuthApp();
+    const broken = new EntraSync(
+      t.db,
+      t.admin,
+      { fetchMembers: () => Promise.reject(new DirectoryError("graph down")) },
+      options,
+    );
+    await expect(broken.run()).rejects.toThrow(/graph down/);
+    const next = new EntraSync(t.db, t.admin, plain, options);
+    expect((await next.run()).created).toBe(1);
   });
 });
 

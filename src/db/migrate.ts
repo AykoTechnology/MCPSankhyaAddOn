@@ -143,6 +143,18 @@ create unique index profile_change_requests_one_pending
 create index profile_change_requests_status_idx on profile_change_requests (status, requested_at);
 `,
   },
+  {
+    id: "006_sync_leases",
+    sql: `
+-- One replica at a time runs the directory sync (the UI may have several). The lease expires on its
+-- own, so a replica that dies mid-run does not block the next one for long.
+create table sync_leases (
+  name       text primary key,
+  holder     text not null,
+  expires_at timestamptz not null
+);
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<string[]> {
@@ -161,4 +173,19 @@ export async function migrate(db: Db): Promise<string[]> {
     applied.push(m.id);
   }
   return applied;
+}
+
+/**
+ * Migrations not applied yet, without changing anything: what a process that must not hold DDL
+ * rights (the data plane in uat/prd) uses to refuse to start on a half-migrated database.
+ */
+export async function pendingMigrations(db: Db): Promise<string[]> {
+  const exists = await db.query<{ ok: boolean }>(
+    "select to_regclass('schema_migrations') is not null as ok",
+  );
+  if (!exists[0]?.ok) return MIGRATIONS.map((m) => m.id);
+  const done = new Set(
+    (await db.query<{ id: string }>("select id from schema_migrations")).map((r) => r.id),
+  );
+  return MIGRATIONS.filter((m) => !done.has(m.id)).map((m) => m.id);
 }

@@ -1,0 +1,71 @@
+# Default deny both ways, then one allow per real flow. Replace the REPLACE-* values per cluster.
+# NetworkPolicy filters by IP, not by name: where Graph/login.microsoftonline.com must be reached
+# through a corporate egress proxy, allow the proxy CIDR below; with Cilium or Calico FQDN policies
+# replace that rule with the two host names. Without an allowed path the directory sync fails
+# closed (nobody is disabled) and the UI keeps working.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: default-deny, namespace: mcp-sankhya }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# DNS for everyone.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: allow-dns, namespace: mcp-sankhya }
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+---
+# mcp: clients in, ERP + database + OTLP collector out. Nothing else, and no Graph/OIDC.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: mcp-sankhya, namespace: mcp-sankhya }
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: mcp-sankhya } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        # Only namespaces explicitly labelled as MCP clients (the "second brain" side).
+        - namespaceSelector: { matchLabels: { mcp-sankhya/access: "true" } }
+      ports: [{ protocol: TCP, port: 8080 }]
+  egress:
+    - to: [{ ipBlock: { cidr: 10.0.0.10/32 } }] # REPLACE: the Sankhya ERP address
+      ports: [{ protocol: TCP, port: 443 }] # REPLACE: the ERP https port
+    - to: [{ ipBlock: { cidr: 10.0.0.20/32 } }] # REPLACE: PostgreSQL
+      ports: [{ protocol: TCP, port: 5432 }]
+    - to: [{ ipBlock: { cidr: 10.0.0.30/32 } }] # REPLACE: OTLP collector
+      ports: [{ protocol: TCP, port: 4318 }]
+---
+# admin: the internal ingress in, database + Graph/Entra out. No route to the ERP.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: mcp-sankhya-admin, namespace: mcp-sankhya }
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: mcp-sankhya-admin } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { mcp-sankhya/admin-access: "true" } }
+      ports: [{ protocol: TCP, port: 8081 }]
+  egress:
+    - to: [{ ipBlock: { cidr: 10.0.0.20/32 } }] # REPLACE: PostgreSQL
+      ports: [{ protocol: TCP, port: 5432 }]
+    - to: [{ ipBlock: { cidr: 10.0.0.40/32 } }] # REPLACE: egress proxy to graph.microsoft.com / login.microsoftonline.com
+      ports: [{ protocol: TCP, port: 443 }]
+---
+# migrate: the database only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: mcp-sankhya-migrate, namespace: mcp-sankhya }
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: mcp-sankhya-migrate } }
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to: [{ ipBlock: { cidr: 10.0.0.20/32 } }] # REPLACE: PostgreSQL
+      ports: [{ protocol: TCP, port: 5432 }]

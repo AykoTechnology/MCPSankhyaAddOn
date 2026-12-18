@@ -71,17 +71,12 @@ describe("production template (config/.env.production.example)", () => {
     const m = /^([A-Z][A-Z0-9_]*)=([^#]*)/.exec(line);
     if (m?.[1]) assigned.set(m[1], (m[2] ?? "").trim());
   }
-  const GUID = "11111111-1111-1111-1111-111111111111";
   const FILLED = {
     DATABASE_URL: "postgres://u:p@db.example.com:5432/mcp?sslmode=require",
     SANKHYA_USER: "svc_read",
     SANKHYA_PASSWORD: "placeholder-password",
     AYKO_API_KEY: "placeholder-api-key",
     AUDIT_HMAC_KEY: "0123456789abcdef0123456789abcdef",
-    ENTRA_TENANT_ID: GUID,
-    ENTRA_CLIENT_ID: GUID,
-    ENTRA_CLIENT_SECRET: "placeholder-secret",
-    ENTRA_GROUP_IDS: GUID,
   };
 
   it("documents every variable the configuration reads, except the dev-only ones", () => {
@@ -96,7 +91,7 @@ describe("production template (config/.env.production.example)", () => {
     const cfg = loadConfig({ ...Object.fromEntries(assigned), ...FILLED });
     expect(cfg.env).toBe("prd");
     expect(cfg.sankhya.baseUrl.protocol).toBe("https:");
-    expect(cfg.entra?.groupIds).toEqual([GUID]);
+    expect(cfg.autoMigrate).toBe(false);
     expect(cfg.telemetry.otlpEndpoint).toMatch(/^https:/);
     expect(cfg.telemetry.auditLogFile).toBeDefined();
     expect(cfg.disabledTools).toEqual([]);
@@ -109,7 +104,6 @@ describe("production template (config/.env.production.example)", () => {
       "SANKHYA_PASSWORD",
       "AYKO_API_KEY",
       "AUDIT_HMAC_KEY",
-      "ENTRA_CLIENT_SECRET",
       "OTEL_EXPORTER_OTLP_HEADERS",
     ]) {
       expect(assigned.get(secret), secret).toBe("");

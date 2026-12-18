@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: mcp-sankhya
+resources:
+  - namespace.yaml
+  - serviceaccounts.yaml
+  - rbac.yaml
+  - configmaps.yaml
+  - networkpolicies.yaml
+  - mcp.yaml
+  - admin.yaml
+# The pipeline replaces each digest with the one it just built and signed. An image is always
+# pulled by digest, never by a movable tag.
+images:
+  - name: ghcr.io/aykotechnology/mcpsankhyaaddon/mcp
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  - name: ghcr.io/aykotechnology/mcpsankhyaaddon/admin
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000

@@ -1,15 +1,12 @@
 import type { Logger } from "pino";
-import { Agent } from "undici";
 import { seedDev } from "./admin/dev-seed.js";
 import { AdminService } from "./admin/service.js";
-import { GraphDirectory } from "./entra/directory.js";
-import { EntraSync } from "./entra/sync.js";
 import { AuthService } from "./auth/auth-service.js";
 import { type AppConfig, loadConfig } from "./config/env.js";
 import { ResultCache } from "./guards/cache.js";
 import { UsageLimiter } from "./guards/limits.js";
 import { type Db, openEmbedded, openPostgres } from "./db/db.js";
-import { migrate } from "./db/migrate.js";
+import { migrate, pendingMigrations } from "./db/migrate.js";
 import { SankhyaClient } from "./sankhya/client.js";
 import { createDispatcher } from "./sankhya/http.js";
 import { SankhyaAuthenticator } from "./sankhya/login.js";
@@ -29,8 +26,6 @@ export interface App {
   db: Db;
   auth: AuthService;
   admin: AdminService;
-  /** Present only when ENTRA_* is configured. */
-  entra: EntraSync | undefined;
   sessions: SessionManager;
   shutdown(): Promise<void>;
 }
@@ -47,7 +42,17 @@ export async function createApp(config: AppConfig = loadConfig()): Promise<App> 
   if (otel.enabled) logger.info("OpenTelemetry export enabled");
 
   const db = config.databaseUrl ? await openPostgres(config.databaseUrl) : await openEmbedded();
-  await migrate(db);
+  if (config.autoMigrate) {
+    await migrate(db);
+  } else {
+    const pending = await pendingMigrations(db);
+    if (pending.length > 0) {
+      await db.close();
+      throw new Error(
+        `Database is missing migrations (${pending.join(", ")}). Run: node dist/cli/admin.js migrate (migration role), or set MCP_AUTO_MIGRATE=true.`,
+      );
+    }
+  }
   if (config.env === "dev" && config.devToken) {
     await seedDev(db, config.devToken);
     logger.warn("dev bootstrap token enabled (MCP_ENV=dev only)");
@@ -60,29 +65,6 @@ export async function createApp(config: AppConfig = loadConfig()): Promise<App> 
   }
   const auth = new AuthService(db, catalog);
   const admin = new AdminService(db, catalog, () => auth.invalidate(), adminCatalogOptions());
-
-  const entraAgent = config.entra
-    ? new Agent({ connections: 4, connect: { timeout: 5000 } })
-    : undefined;
-  const entra =
-    config.entra && entraAgent
-      ? new EntraSync(
-          db,
-          admin,
-          new GraphDirectory({
-            tenantId: config.entra.tenantId,
-            clientId: config.entra.clientId,
-            clientSecret: config.entra.clientSecret,
-            dispatcher: entraAgent,
-          }),
-          {
-            tenantId: config.entra.tenantId,
-            groupIds: config.entra.groupIds,
-            maxDisablePercent: config.entra.maxDisablePercent,
-          },
-          logger,
-        )
-      : undefined;
 
   const dispatcher = createDispatcher(config);
   const sessions = new SessionManager(
@@ -115,11 +97,8 @@ export async function createApp(config: AppConfig = loadConfig()): Promise<App> 
     db,
     auth,
     admin,
-    entra,
     sessions,
     async shutdown() {
-      entra?.stop();
-      await entraAgent?.close();
       await sessions.close();
       await dispatcher.close();
       await db.close();

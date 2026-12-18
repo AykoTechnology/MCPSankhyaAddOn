@@ -1,0 +1,24 @@
+# Who may touch the three Secrets. The workloads need nothing from the Kubernetes API (no API token
+# is mounted), so no ServiceAccount is bound here. `list` and `watch` are deliberately absent: they
+# return every Secret value in the namespace. Creating a Secret cannot be limited by name, which
+# is why `create` is its own rule for the platform team only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: secrets-rotate, namespace: mcp-sankhya }
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [mcp-secrets, admin-secrets, migrate-secrets]
+    verbs: [get, update, patch]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: secrets-rotate, namespace: mcp-sankhya }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: secrets-rotate }
+subjects:
+  - kind: Group
+    name: REPLACE-secrets-operators # a small platform group; nobody else reads these values
+    apiGroup: rbac.authorization.k8s.io

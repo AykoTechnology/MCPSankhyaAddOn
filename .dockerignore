@@ -1,13 +1,26 @@
+# Everything the image does not need, and anything that could carry a secret.
 .git
 .github
+.claude
 node_modules
 dist
 coverage
 evidence
-.env
-.env.*
-!config/.env.example
+prompts
 test
 docs
 scripts
+deploy
+evals
 *.md
+# Secrets and filled-in environment files never enter a build context (templates live in config/).
+.env
+.env.*
+**/.env
+**/.env.*
+!config/.env.example
+!config/.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx

@@ -1,0 +1,26 @@
+# Non-secret settings only. Secrets (DATABASE_URL, SANKHYA_*, AYKO_API_KEY, AUDIT_HMAC_KEY,
+# ADMIN_OIDC_CLIENT_SECRET, ENTRA_CLIENT_SECRET, OTLP headers) come from the Secrets named
+# `mcp-secrets`, `admin-secrets` and `migrate-secrets`: native Kubernetes Secrets created from env
+# files kept outside the repository, never written in Git. See deploy/k8s/README.md.
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: mcp-config, namespace: mcp-sankhya }
+data:
+  MCP_ENV: prd
+  MCP_HOST: 0.0.0.0
+  MCP_PORT: "8080"
+  MCP_AUTO_MIGRATE: "false"
+  # Names clients and probes use to reach the Service. Anything else is refused (DNS-rebinding guard).
+  MCP_ALLOWED_HOSTS: mcp-sankhya.mcp-sankhya.svc.cluster.local,mcp-sankhya.mcp-sankhya.svc,mcp-sankhya
+  SANKHYA_BASE_URL: https://REPLACE-erp.internal.example # https is required outside dev
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: admin-config, namespace: mcp-sankhya }
+data:
+  MCP_ENV: prd
+  ADMIN_HOST: 0.0.0.0
+  ADMIN_PORT: "8081"
+  ADMIN_PUBLIC_URL: https://REPLACE-admin.internal.example
+  ADMIN_OIDC_ISSUER: https://login.microsoftonline.com/REPLACE-TENANT-GUID/v2.0
+  ADMIN_OIDC_TENANT_ID: REPLACE-TENANT-GUID

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Logger } from "pino";
 import type { AdminService } from "../admin/service.js";
 import type { Db } from "../db/db.js";
@@ -31,6 +32,17 @@ export class SyncGuardError extends Error {
 }
 
 const ACTOR = "entra-sync";
+const LEASE = "entra-sync";
+/** Longest a crashed replica can keep the others out. A run normally takes seconds. */
+const LEASE_TTL_MS = 10 * 60_000;
+
+/** Another replica (or the CLI) is syncing right now. Not a failure of the sync itself. */
+export class LeaseHeldError extends SyncGuardError {
+  constructor() {
+    super("Another instance is running the sync.");
+    this.name = "LeaseHeldError";
+  }
+}
 
 interface UserRow {
   id: string;
@@ -53,6 +65,7 @@ export class EntraSync {
   private running = false;
   private timer: NodeJS.Timeout | undefined;
   lastRun: { at: Date; ok: boolean; report?: SyncReport; error?: string } | undefined;
+  private readonly holder = randomUUID();
 
   constructor(
     private readonly db: Db,
@@ -64,9 +77,11 @@ export class EntraSync {
 
   async run(opts: { dryRun?: boolean } = {}): Promise<SyncReport> {
     if (this.running) throw new SyncGuardError("A sync is already running.");
+    // Marked before any await: two calls on the same instance can never both get past the check.
     this.running = true;
-    const started = Date.now();
     const dryRun = opts.dryRun === true;
+    let leased = false;
+    const started = Date.now();
     const report: SyncReport = {
       dryRun,
       membersSeen: 0,
@@ -79,6 +94,11 @@ export class EntraSync {
       durationMs: 0,
     };
     try {
+      // A dry run changes nothing, so it never needs the lease; a real run holds it until it ends.
+      if (!dryRun) {
+        leased = await this.acquireLease();
+        if (!leased) throw new LeaseHeldError();
+      }
       const groupIds = this.options.groupIds.map((g) => g.toLowerCase());
       const members = await this.directory.fetchMembers(groupIds);
       report.membersSeen = members.length;
@@ -178,6 +198,8 @@ export class EntraSync {
       this.logger?.info({ ...report }, "entra sync finished");
       return report;
     } catch (error) {
+      // Another replica is syncing: that is not a failure of this one, and nothing is logged as one.
+      if (error instanceof LeaseHeldError) throw error;
       const message = error instanceof Error ? error.message : "unknown error";
       this.lastRun = { at: new Date(), ok: false, error: message };
       this.logger?.error(
@@ -187,13 +209,37 @@ export class EntraSync {
       throw error;
     } finally {
       this.running = false;
+      if (leased) await this.releaseLease().catch(() => undefined);
     }
+  }
+
+  private async acquireLease(): Promise<boolean> {
+    const rows = await this.db.query(
+      `insert into sync_leases (name, holder, expires_at)
+       values ($1, $2, now() + make_interval(secs => $3::double precision))
+       on conflict (name) do update
+         set holder = excluded.holder, expires_at = excluded.expires_at
+         where sync_leases.expires_at <= now() or sync_leases.holder = excluded.holder
+       returning holder`,
+      [LEASE, this.holder, LEASE_TTL_MS / 1000],
+    );
+    return rows.length > 0;
+  }
+
+  private async releaseLease(): Promise<void> {
+    await this.db.query(
+      "update sync_leases set expires_at = now() where name = $1 and holder = $2",
+      [LEASE, this.holder],
+    );
   }
 
   /** Runs now and then every `intervalMs` (+ up to 10% jitter). Failures never stop the loop. */
   start(intervalMs: number): void {
     const tick = (): void => {
-      this.run().catch(() => undefined);
+      this.run().catch((error: unknown) => {
+        if (error instanceof LeaseHeldError)
+          this.logger?.debug("entra sync: another instance has it");
+      });
       this.timer = setTimeout(tick, intervalMs + Math.random() * intervalMs * 0.1);
       this.timer.unref();
     };

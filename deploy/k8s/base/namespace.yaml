@@ -1,0 +1,11 @@
+# Pod Security "restricted" is enforced by the cluster itself, so a manifest that drops a hardening
+# setting is rejected at admission and not only by our tests.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mcp-sankhya
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

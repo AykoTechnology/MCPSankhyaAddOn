@@ -1,0 +1,9 @@
+# Applied by the pipeline with `kubectl create -k`, waited on, and only then are the Deployments
+# rolled. A Job's pod template is immutable, so it is created per release and never re-applied.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: mcp-sankhya
+resources: [job.yaml]
+images:
+  - name: ghcr.io/aykotechnology/mcpsankhyaaddon/admin
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
