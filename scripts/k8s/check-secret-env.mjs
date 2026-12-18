@@ -51,6 +51,18 @@ export function checkSecretEnv(target, file) {
   }
   const url = values.get("DATABASE_URL");
   if (url && !/^postgres(ql)?:\/\//.test(url)) problems.push("DATABASE_URL: not a postgres:// URL");
+  if (url) {
+    let user = "";
+    try {
+      user = decodeURIComponent(new URL(url).username);
+    } catch {
+      problems.push("DATABASE_URL: not a valid URL");
+    }
+    // One database login per process (src/db/access.ts): the wrong one is a privilege mix-up.
+    if (user && user !== spec.dbUser) {
+      problems.push(`DATABASE_URL: the user must be ${spec.dbUser} for ${spec.secret}`);
+    }
+  }
   if (url && !/sslmode=(require|verify-ca|verify-full)/.test(url)) {
     problems.push("DATABASE_URL: needs sslmode=require (or verify-ca / verify-full)");
   }

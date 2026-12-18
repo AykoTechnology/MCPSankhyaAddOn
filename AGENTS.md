@@ -43,6 +43,9 @@ the per-session CSRF token. `scripts/dev-oidc.mjs` signs anybody in with no pass
 tests only, loopback only, never deployed. Changes here need the admin UI security tests updated.
 Keep `Referrer-Policy: same-origin`: under `no-referrer` browsers send `Origin: null` on form POSTs and every state-changing click is refused. Check header or form changes in a real browser, not only with the test client.
 
+## Database roles (`src/db/access.ts`, `deploy/db/`)
+One database login per process (`mcp_app`, `admin_app`, `mcp_migrator`). `ACCESS` is the single source of what each may do; `audit_log` is append-only for the application. A migration that adds a table must add its entry to `ACCESS` in the same change (the `release` step refuses to run otherwise), and any change to `ACCESS` needs `test/security/db-roles.test.ts` updated: the data plane writes only `tokens.last_used_at`, and the UI never gets `update`/`delete` on `audit_log` or DDL.
+
 ## Images and processes (`Dockerfile`, `deploy/`)
 Two images from one build (ADR-0009): `mcp` (data plane) and `admin` (management UI + CLI). The data
 plane must never import `src/admin/ui/**` or `src/cli/**`; the UI must never import the MCP transport

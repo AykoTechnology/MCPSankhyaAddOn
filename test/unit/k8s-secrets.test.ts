@@ -98,11 +98,12 @@ describe("check-secret-env", () => {
     chmodSync(p, mode);
     return p;
   };
-  const db = "DATABASE_URL=postgres://u:p4ss@db.internal:5432/mcp?sslmode=require";
+  const db = (user: string): string =>
+    `DATABASE_URL=postgres://${user}:p4ss@db.internal:5432/mcp?sslmode=require`;
   const good = {
-    mcp: `${db}\nSANKHYA_USER=svc_read\nSANKHYA_PASSWORD=s3cr3t-value\nAYKO_API_KEY=key-value-123\nAUDIT_HMAC_KEY=${"k".repeat(40)}\n`,
-    admin: `${db}\nADMIN_OIDC_CLIENT_ID=0a0a0a0a\nADMIN_OIDC_CLIENT_SECRET=oidc-secret\nADMIN_GROUP_IDS=11111111-1111-1111-1111-111111111111\n`,
-    migrate: `${db}\n`,
+    mcp: `${db("mcp_app")}\nSANKHYA_USER=svc_read\nSANKHYA_PASSWORD=s3cr3t-value\nAYKO_API_KEY=key-value-123\nAUDIT_HMAC_KEY=${"k".repeat(40)}\n`,
+    admin: `${db("admin_app")}\nADMIN_OIDC_CLIENT_ID=0a0a0a0a\nADMIN_OIDC_CLIENT_SECRET=oidc-secret\nADMIN_GROUP_IDS=11111111-1111-1111-1111-111111111111\n`,
+    migrate: `${db("mcp_migrator")}\n`,
   };
 
   it("accepts a complete file for each process and reports key names, never values", () => {
@@ -141,7 +142,7 @@ describe("check-secret-env", () => {
 
   it("requires TLS to the database, a long audit key and consistent Entra/admin settings", () => {
     expect(() =>
-      checkSecretEnv("migrate", file("DATABASE_URL=postgres://u:p4ss@db:5432/mcp\n")),
+      checkSecretEnv("migrate", file("DATABASE_URL=postgres://mcp_migrator:p4ss@db:5432/mcp\n")),
     ).toThrow(/sslmode/);
     expect(() => checkSecretEnv("mcp", file(good.mcp.replace("k".repeat(40), "short")))).toThrow(
       /AUDIT_HMAC_KEY/,
@@ -177,6 +178,23 @@ describe("check-secret-env", () => {
       } catch (e) {
         expect((e as Error).message).not.toMatch(/leak-me|REPLACE-me|p4ss|key-value|svc_read/);
       }
+    }
+  });
+
+  it("requires each process to use its own database login, so privileges cannot be mixed up", () => {
+    for (const [target, wrong] of [
+      ["mcp", "admin_app"],
+      ["mcp", "mcp_migrator"],
+      ["admin", "mcp_app"],
+      ["admin", "mcp_migrator"],
+      ["migrate", "mcp_app"],
+      ["migrate", "admin_app"],
+      ["migrate", "postgres"],
+    ] as const) {
+      const text = good[target].replace(/postgres:\/\/[^:]+:/, `postgres://${wrong}:`);
+      expect(() => checkSecretEnv(target, file(text)), `${target} with ${wrong}`).toThrow(
+        /the user must be/,
+      );
     }
   });
 });

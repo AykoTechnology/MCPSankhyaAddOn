@@ -27,7 +27,7 @@ spec:
       containers:
         - name: migrate
           image: ghcr.io/aykotechnology/mcpsankhyaaddon/admin
-          args: ["dist/cli/admin.js", "migrate"]
+          args: ["dist/cli/admin.js", "release"] # migrate, then the per-process privileges
           envFrom:
             - secretRef: { name: migrate-secrets } # DATABASE_URL with the DDL role only
           securityContext:

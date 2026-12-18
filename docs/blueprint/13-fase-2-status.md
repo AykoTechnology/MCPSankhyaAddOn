@@ -36,8 +36,7 @@ Branch `claude/phase-2-deploy`. Decisão: ADR-0009.
 - **Não verificado:** a UI contra PostgreSQL real (os testes usam PGlite) e o login real no Entra.
 
 ## Próximas fatias
-1. Infraestrutura como código restante: PostgreSQL com acesso privado, uma conta de banco por processo
-   (DDL só no Job de migração) e a criptografia em repouso do etcd, que é do cluster.
+1. Criptografia em repouso do etcd e da instância do banco, que são da infraestrutura.
 3. Observabilidade: coletor OTLP, alertas e destino da auditoria que só aceita acréscimo.
 4. Decidir se os metadados das tools saem do código que as executa (ADR-0009, Consequências).
 
@@ -89,3 +88,18 @@ arquivo legível por outros, versionado, com chave de outro processo, com placeh
 sem `sslmode` ou `AUDIT_HMAC_KEY` curta. **Pré-requisito do cluster, não verificável aqui:** criptografia
 em repouso dos `secrets` no etcd e auditoria de acesso. Sem a criptografia, os valores ficam em texto
 claro no etcd e nos backups; um Secret nativo só é base64.
+
+## PostgreSQL privado, um papel por processo (feito)
+`src/db/access.ts` é a fonte única dos privilégios: `mcp_app` só lê política e tokens (e grava
+`tokens.last_used_at`), `admin_app` grava política, sessões e *leases* e **só acrescenta** em
+`audit_log`, e `mcp_migrator` é o dono e o único com DDL. Novos comandos na CLI (imagem `admin`):
+`db-provision` (DBA, uma vez e para rotacionar), `grants` e `release` (= migrate + grants, o que o Job
+roda). Uma tabela sem decisão em `ACCESS` faz o `release` abortar. O checker dos Secrets exige o login
+certo em cada `DATABASE_URL`. Passo a passo e requisitos da instância: `deploy/db/README.md`.
+- **Verificado:** `test/security/db-roles.test.ts` (21 testes, em PGlite com `SET ROLE`) executa sob
+  cada papel os fluxos reais (autenticação por token, carga de política, sessões da UI, sincronização do
+  Entra com *lease*, administração de perfis e tokens) e prova as negações (UI não reescreve nem apaga
+  a auditoria, `/mcp` não lê sessões nem escreve política, ninguém altera o esquema); 12 mutações pegas.
+- **Não verificado:** PostgreSQL real (a aplicação de privilégios por coluna e o `format` rodaram no
+  PGlite, que é o motor do Postgres compilado para WebAssembly); a conexão por login e senha (o teste
+  alterna o papel na mesma sessão); o `REASSIGN OWNED` de um banco existente; backups e a rede privada.

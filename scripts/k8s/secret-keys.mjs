@@ -4,6 +4,7 @@
 export const SECRETS = {
   mcp: {
     secret: "mcp-secrets",
+    dbUser: "mcp_app",
     required: [
       "DATABASE_URL",
       "SANKHYA_USER",
@@ -15,6 +16,7 @@ export const SECRETS = {
   },
   admin: {
     secret: "admin-secrets",
+    dbUser: "admin_app",
     required: ["DATABASE_URL", "ADMIN_OIDC_CLIENT_ID", "ADMIN_OIDC_CLIENT_SECRET"],
     // At least one of ADMIN_OIDS / ADMIN_GROUP_IDS; the four ENTRA_* values come all together or not at all.
     optional: [
@@ -30,6 +32,7 @@ export const SECRETS = {
   },
   migrate: {
     secret: "migrate-secrets",
+    dbUser: "mcp_migrator",
     required: ["DATABASE_URL"],
     optional: [],
   },
