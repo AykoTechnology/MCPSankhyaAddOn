@@ -17,7 +17,7 @@ Servidor MCP somente leitura sobre os services `Get` do add-on Ayko Connect
 3. Toda tool exige filtro identificador; nada de listagem do domínio (ADR-0005).
 4. Nunca repassar o token do usuário ao Sankhya, nem retornar/logar `x-api-key`,
    `mgeSession`/`jsessionid`, senhas ou PII sem mascaramento.
-5. Segredos só via cofre; nunca em código, `.env` versionado, testes ou docs.
+5. Segredos só via cofre (Secrets nativos do Kubernetes, `deploy/k8s/README.md`); nunca em código, `.env` versionado, testes ou docs.
 6. Mudanças em `src/auth/**`, `src/policy/**`, `src/admin/**`, `src/db/migrate.ts`,
    `src/sankhya/services.ts`, `src/data/sanitize.ts` e `config/tool-policy*.yaml` exigem testes
    de segurança atualizados.
@@ -50,5 +50,5 @@ or `sankhya/login.ts`. The Entra directory sync lives in the UI process (`src/ad
 graph, so change both together. Never put a secret in `ENV`/`ARG`; keep the base images pinned by digest,
 the user numeric and non-root, and application files root-owned. Outside dev the data plane does not run
 migrations (`MCP_AUTO_MIGRATE=false`): they are a separate step with the `admin` image. Changes here need
-`test/security/process-separation.test.ts` and `test/unit/container.test.ts` updated. `deploy/k8s/**` (internal cluster, no public exposure, no Secret objects in Git, UI with no route to the ERP) needs `test/unit/k8s.test.ts` updated. `.github/workflows/image.yml` (publish only from `main`/`v*`, scan before push, sign by digest, no cluster credentials, no `latest`) needs `test/unit/pipeline.test.ts` updated.
+`test/security/process-separation.test.ts` and `test/unit/container.test.ts` updated. `deploy/k8s/**` (internal cluster, no public exposure, no Secret objects in Git, UI with no route to the ERP) needs `test/unit/k8s.test.ts` and `test/unit/k8s-secrets.test.ts` updated (Secrets are native Kubernetes Secrets, one per process, created from env files kept outside the repo and checked with `scripts/k8s/check-secret-env.mjs`). `.github/workflows/image.yml` (publish only from `main`/`v*`, scan before push, sign by digest, no cluster credentials, no `latest`) needs `test/unit/pipeline.test.ts` updated.
 

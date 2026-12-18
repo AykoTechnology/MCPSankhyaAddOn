@@ -1,7 +1,7 @@
 # Non-secret settings only. Secrets (DATABASE_URL, SANKHYA_*, AYKO_API_KEY, AUDIT_HMAC_KEY,
 # ADMIN_OIDC_CLIENT_SECRET, ENTRA_CLIENT_SECRET, OTLP headers) come from the Secrets named
-# `mcp-secrets`, `admin-secrets` and `migrate-secrets`, created by the secret store integration
-# (External Secrets / CSI driver) and never written in Git. See deploy/k8s/README.md.
+# `mcp-secrets`, `admin-secrets` and `migrate-secrets`: native Kubernetes Secrets created from env
+# files kept outside the repository, never written in Git. See deploy/k8s/README.md.
 apiVersion: v1
 kind: ConfigMap
 metadata: { name: mcp-config, namespace: mcp-sankhya }

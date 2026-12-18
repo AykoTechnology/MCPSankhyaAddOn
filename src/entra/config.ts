@@ -4,7 +4,7 @@ const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /**
  * Entra ID sync settings (all four of tenant/client/secret/groups, or none). The sync runs in the
- * management UI process (ADR-0009), never in the data plane. The secret comes from the vault.
+ * management UI process (ADR-0009), never in the data plane. The secret comes from the `admin-secrets` Kubernetes Secret.
  */
 export const entraShape = {
   ENTRA_TENANT_ID: z.string().regex(GUID_RE, "must be a GUID").optional(),

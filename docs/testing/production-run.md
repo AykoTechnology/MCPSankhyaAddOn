@@ -39,6 +39,6 @@ de colunas.
 3. Registre data, janela, executor e resultado no chamado da mudança.
 
 ## O que **não** é testado aqui
-O deploy de produção em si (Key Vault, WAF, rede privada, imagem assinada, Entra e PostgreSQL de
+O deploy de produção em si (Secrets do Kubernetes, WAF, rede privada, imagem assinada, Entra e PostgreSQL de
 produção) é a Fase 2. Este roteiro valida o contrato com o ERP real. Para o serviço implantado, use
 `config/.env.production.example` e o checklist de go-live em `docs/blueprint/03-seguranca.md`.

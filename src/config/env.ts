@@ -43,7 +43,7 @@ const schema = z.object({
     .positive()
     .default(20 * 60_000),
 
-  // Phase 0 reads secrets from the environment. Phase 2 replaces this with Key Vault
+  // Phase 0 reads secrets from the environment. Phase 2 delivers them as Kubernetes Secrets
   // (see SecretProvider); nothing else in the code base reads these variables.
   SANKHYA_USER: z.string().min(1),
   SANKHYA_PASSWORD: z.string().min(1),

@@ -4,6 +4,7 @@ namespace: mcp-sankhya
 resources:
   - namespace.yaml
   - serviceaccounts.yaml
+  - rbac.yaml
   - configmaps.yaml
   - networkpolicies.yaml
   - mcp.yaml

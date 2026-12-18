@@ -13,16 +13,32 @@ Replace every `REPLACE-*` value in `base/configmaps.yaml` and the `REPLACE:` CID
 `base/networkpolicies.yaml` through a kustomize overlay of your cluster, not in this base. The
 pipeline sets the two image digests (`kustomization.yaml`); a digest of zeros never starts.
 
-## Secrets (never in Git)
-Three Secrets are expected in the namespace, created by External Secrets or the CSI driver from the vault:
+## Secrets: native Kubernetes Secrets, never in Git
+The vault is the cluster's own Secret store. Three Secrets are expected in the namespace:
 
 | Secret | Keys | Read by |
 |---|---|---|
-| `mcp-secrets` | `DATABASE_URL` (DML role), `SANKHYA_USER`, `SANKHYA_PASSWORD`, `AYKO_API_KEY`, `AUDIT_HMAC_KEY`, `OTEL_EXPORTER_OTLP_HEADERS` | `mcp` |
-| `admin-secrets` | `DATABASE_URL` (DML role), `ADMIN_OIDC_CLIENT_ID`, `ADMIN_OIDC_CLIENT_SECRET`, `ADMIN_OIDS` and/or `ADMIN_GROUP_IDS`, `ENTRA_*` | `admin` |
+| `mcp-secrets` | `DATABASE_URL` (DML role), `SANKHYA_USER`, `SANKHYA_PASSWORD`, `AYKO_API_KEY`, `AUDIT_HMAC_KEY`, optional `OTEL_EXPORTER_OTLP_HEADERS` | `mcp` |
+| `admin-secrets` | `DATABASE_URL` (DML role), `ADMIN_OIDC_CLIENT_ID`, `ADMIN_OIDC_CLIENT_SECRET`, `ADMIN_OIDS` and/or `ADMIN_GROUP_IDS`, optional `ENTRA_*` (all four or none) | `admin` |
 | `migrate-secrets` | `DATABASE_URL` (DDL role) | migration Job |
 
 Use one database role per process. Keep the `mcp` role away from the `admin_*` tables it never needs.
+
+**Create or rotate one** from an env file kept outside the repository (`chmod 600`, deleted afterwards).
+The checker prints key names only, never values, and refuses a file that is group/other readable,
+tracked by git, holds a key of another process, or still has a placeholder:
+```bash
+node scripts/k8s/check-secret-env.mjs mcp /secure/mcp.env
+kubectl -n mcp-sankhya create secret generic mcp-secrets --from-env-file=/secure/mcp.env --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n mcp-sankhya rollout restart deploy/mcp-sankhya   # env vars are read at start, not live
+```
+
+**Preconditions on the cluster** (not something this repository can enforce or test):
+- **Encryption at rest** for `secrets` in etcd (`EncryptionConfiguration` with `aescbc` or a KMS provider).
+  Without it the values sit in clear text in etcd and in its backups.
+- **RBAC:** `base/rbac.yaml` allows only `get/update/patch` by name and `create` to one small group.
+  `list`/`watch` on Secrets return every value, so nobody gets them; also keep `cluster-admin` rare.
+- Audit logging of Secret access on the API server, and etcd reachable only from the control plane.
 
 ## Rollout
 ```bash

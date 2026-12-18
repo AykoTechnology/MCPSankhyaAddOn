@@ -37,7 +37,7 @@ Branch `claude/phase-2-deploy`. Decisão: ADR-0009.
 
 ## Próximas fatias
 1. Infraestrutura como código restante: PostgreSQL com acesso privado, uma conta de banco por processo
-   (DDL só no Job de migração) e a integração do cofre que cria os Secrets (External Secrets ou CSI).
+   (DDL só no Job de migração) e a criptografia em repouso do etcd, que é do cluster.
 3. Observabilidade: coletor OTLP, alertas e destino da auditoria que só aceita acréscimo.
 4. Decidir se os metadados das tools saem do código que as executa (ADR-0009, Consequências).
 
@@ -53,7 +53,7 @@ nem importa `src/entra/**`. A plataforma decidida é Kubernetes interno, sem exp
 `deploy/k8s/` (kustomize): namespace com Pod Security `restricted`, `mcp` e `admin` com 2 réplicas,
 Services só `ClusterIP`, PodDisruptionBudgets, `NetworkPolicy` com *default deny* e Job de migração
 por release (`migrate/`). A UI não tem rota até o ERP; o `/mcp` não alcança Graph nem OIDC. Os
-segredos vêm de três Secrets criados pelo cofre, nunca do Git.
+segredos vêm de três Secrets nativos do Kubernetes (decisão: o cofre é o próprio cluster), criados a partir de arquivos fora do repositório e conferidos por `scripts/k8s/check-secret-env.mjs`; nunca do Git.
 - **Verificado:** `test/unit/k8s.test.ts` (15 testes) cobre estrutura, endurecimento, ausência de
   exposição pública, separação de segredos, digests e as regras de rede; oito mutações (LoadBalancer,
   raiz gravável, UI com rota ao ERP, saída aberta, segredo trocado, migração automática, PSA
@@ -82,3 +82,10 @@ credencial de cluster: aplicar é um passo do sistema de implantação de vocês
 - **Fora da pipeline, por decisão:** não há varredura de segredos nem SAST. Ative *secret scanning* com
   *push protection* no GitHub (depende do plano) e escolha uma ferramenta de SAST; ficam como
   pendência. O Azure Pipelines continua como verificação reserva, sem publicar nada.
+
+## Cofre = Secrets nativos do Kubernetes (feito)
+Sem External Secrets nem CSI. `base/rbac.yaml` limita o acesso (sem `list`/`watch`), e o checker recusa
+arquivo legível por outros, versionado, com chave de outro processo, com placeholder, `DATABASE_URL`
+sem `sslmode` ou `AUDIT_HMAC_KEY` curta. **Pré-requisito do cluster, não verificável aqui:** criptografia
+em repouso dos `secrets` no etcd e auditoria de acesso. Sem a criptografia, os valores ficam em texto
+claro no etcd e nos backups; um Secret nativo só é base64.
