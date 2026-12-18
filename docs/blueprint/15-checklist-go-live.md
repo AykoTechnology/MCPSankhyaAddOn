@@ -10,11 +10,14 @@ Legenda de dono: **Plataforma** (cluster, rede, ARC), **DBA/Infra** (banco, back
 
 ## 0. Bloqueadores (sem eles, não ligar)
 
-- [ ] **Backup cifrado do PostgreSQL e restauração testada.** O chart não faz backup. *Dono: DBA/Infra.* *Prova:*
+- [ ] **Backup cifrado do PostgreSQL e restauração testada.** O chart não faz backup; o plano está em [16](16-plano-backup-postgresql.md). *Dono: DBA/Infra + Dev.* *Prova:*
   uma restauração num banco limpo, com `node dist/cli/admin.js grants` rodando sem erro e um login de teste funcionando.
-- [ ] **Primeiro `docker build` real e publicação das duas imagens.** Exige o GitHub Actions liberado (cobrança).
-  *Dono: GitHub admin + Dev.* *Prova:* `image.yml` verde numa execução em `main`, com os dois digests, as duas assinaturas
-  e a varredura do Trivy sem achados altos. Se o digest da base `node` (veio de um espelho) não existir, o build falha: corrija-o.
+- [ ] **Publicação das duas imagens.** O Actions voltou a rodar (repositório público) e o `docker build` das duas imagens
+  **já foi executado com sucesso** na pipeline (2026-12-18); falta a varredura passar. *Dono: Dev.* *Prova:* `image.yml` verde
+  em `main`, com os dois digests, as duas assinaturas e o Trivy sem achados HIGH/CRITICAL com correção.
+  **Bloqueio atual:** a varredura reprova a base `distroless/nodejs22-debian12:nonroot` (a mais recente publicada) por
+  `libc6` e `libssl3` com correção já disponível no Debian. Decisão em aberto: aguardar uma base nova, trocar para a variante
+  `debian13`/`nodejs24` (muda a libc e o Node: precisa de teste), ou aceitar o achado por escrito, com prazo (`.trivyignore`).
 - [ ] **Teste do chart num cluster de laboratório** antes de produção (seção 3). *Prova:* os 12 itens da seção 3.
 - [ ] **Usuário técnico do Sankhya somente leitura** (hoje os testes usaram um usuário com escrita). *Dono: Sankhya.*
   *Prova:* uma tentativa de escrita com esse usuário é recusada pelo ERP.
@@ -109,3 +112,19 @@ Use as imagens publicadas e valores de laboratório (ERP de Quality, `https` ou 
 ## O que este documento não é
 Não prova nada por si: cada caixa só vale com a evidência ao lado. Itens marcados como suposição (uid 999,
 `hostssl`, certificado, comportamento dos hooks) só deixam de ser suposição depois da seção 3.
+
+## Estado da pipeline em 2026-12-18 (repositório público)
+- **O Actions inicia jobs** (o repositório público não depende da cobrança que bloqueava). Verificado em execuções reais.
+- **`verify` verde:** tipos, lint, formato, 425 testes (incluindo a renderização do chart com `helm`), build e `npm audit`.
+- **`actions/checkout` não funciona neste repositório:** ele usa objetos **SHA-256** e a action inicializa o repositório no
+  formato padrão (SHA-1), falhando com `couldn't find remote ref`. Os dois workflows agora fazem o *checkout* com um
+  cliente SHA-256 (token só no ambiente do comando; um teste fixa isso). Qualquer **outra** action que clone este repositório
+  falhará do mesmo modo; as de terceiros clonam os repositórios delas e não são afetadas.
+- **`trivy-action@0.28.0` não existe** (as tags têm prefixo `v`) e o `v0.28.0` referencia um `setup-trivy` removido:
+  trocado por `v0.36.0`, fixado por commit.
+- **`docker build`:** as duas imagens construíram. **Varredura:** reprovou por `libc6` e `libssl3` (acima).
+- **Repositório público:** o histórico e a árvore foram varridos: nenhuma credencial real (só *placeholders* e nomes de
+  Secrets). Há duas menções ao IP interno do ERP de Quality (`10.2.18.86`) em `docs/blueprint/13-fase-2-status.md` e
+  `docs/testing/e2e-scenario.md`: revise se quer manter a topologia interna visível. O `CODEOWNERS` ainda tem o `TODO` do handle.
+  Confirme a visibilidade dos pacotes no GHCR depois da primeira publicação.
+
