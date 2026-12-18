@@ -338,8 +338,9 @@ validado em produção. Os testes comparam o `securityContext`, as sondas e os r
 
 ### 7.4. Pendências (nada disso foi feito nem verificado)
 
-- **Bloqueador de go-live: backup do PostgreSQL.** O chart não faz backup. Sem backup cifrado e um teste de
-  restauração (`deploy/db/README.md`), não ligue produção.
+- **Backup do PostgreSQL: pendente, sem bloqueio na etapa de testes em produção; bloqueia o uso real.** O chart não faz
+  backup. Sem backup cifrado e um teste de restauração (`deploy/db/README.md`), não coloque usuários reais nem
+  dependência de negócio. Condições da etapa de testes: [15](15-checklist-go-live.md).
 - **Nunca aplicado num cluster**, nem renderizado por `kubectl apply`. Validado só por `helm lint`,
   `helm template` (31 recursos), `kubeconform` (Kubernetes 1.34) e pelos testes.
 - **`docker build` nunca executado.** Sem imagens publicadas (cobrança do GitHub Actions) não há digest real

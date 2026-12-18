@@ -136,5 +136,5 @@ Branch `claude/plano-helm-arc` (PR #9). Plano, divergências, impactos e pendên
 - **Não verificado:** aplicação num cluster, `docker build`, uid 999 e raiz somente leitura do PostgreSQL, `hostssl` e o
   certificado, o ARC, e qualquer execução do workflow (Actions bloqueado por cobrança).
 - **Risco aceito:** o runner lê Secrets do namespace (o Helm guarda a release em Secrets de nome variável).
-- **Bloqueador de go-live:** backup cifrado e teste de restauração do PostgreSQL do chart.
+- **Pendente, sem bloqueio na etapa de testes em produção:** backup cifrado e teste de restauração do PostgreSQL do chart (bloqueia o uso real, ver [15](15-checklist-go-live.md)).
 

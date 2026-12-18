@@ -8,21 +8,38 @@ cluster**, nenhuma imagem foi publicada e o `docker build` nunca rodou. Marque c
 Legenda de dono: **Plataforma** (cluster, rede, ARC), **DBA/Infra** (banco, backup), **Sankhya** (ERP, add-on),
 **Identidade** (Entra), **Segurança**, **Dev** (este repositório), **GitHub admin**.
 
-## 0. Bloqueadores (sem eles, não ligar)
+## Escopo das duas etapas
 
-- [ ] **Backup cifrado do PostgreSQL e restauração testada.** O chart não faz backup; o plano está em [16](16-plano-backup-postgresql.md). *Dono: DBA/Infra + Dev.* *Prova:*
-  uma restauração num banco limpo, com `node dist/cli/admin.js grants` rodando sem erro e um login de teste funcionando.
-- [ ] **Publicação das duas imagens.** O Actions voltou a rodar (repositório público) e o `docker build` das duas imagens
-  **já foi executado com sucesso** na pipeline (2026-12-18); falta a varredura passar. *Dono: Dev.* *Prova:* `image.yml` verde
-  em `main`, com os dois digests, as duas assinaturas e o Trivy sem achados HIGH/CRITICAL com correção.
-  **Bloqueio atual:** a varredura reprova a base `distroless/nodejs22-debian12:nonroot` (a mais recente publicada) por
-  `libc6` e `libssl3` com correção já disponível no Debian. Decisão em aberto: aguardar uma base nova, trocar para a variante
-  `debian13`/`nodejs24` (muda a libc e o Node: precisa de teste), ou aceitar o achado por escrito, com prazo (`.trivyignore`).
+Decisão de 2026-12-18: a **primeira subida em produção é uma etapa de testes de ambiente e integração**, sem backup
+do PostgreSQL. O backup ([16](16-plano-backup-postgresql.md)) fica **pendente e sem bloqueio nessa etapa**, e **volta a
+ser bloqueador** da etapa seguinte. A seção 0 vale para as duas; a seção 0.1 só para a etapa de uso real.
+
+**Condições para rodar a etapa de testes sem backup** (todas precisam ser verdadeiras; se uma deixar de ser, o backup passa a bloquear):
+
+- O banco guarda só **política de acesso e identidade local** (perfis, atribuições, tokens, auditoria administrativa). Não guarda dado do ERP nem a trilha de chamadas.
+- **Só usuários de teste e administradores**, identificados, com ciência de que perder o banco significa refazer perfis, atribuições e tokens à mão.
+- **Os perfis de teste são reproduzíveis**: anote os `profile-save`/`assign` usados (a CLI é a fonte), em lugar privado e **sem token nem segredo**.
+- Os usuários voltam sozinhos com `entra-sync`; os **tokens não voltam** (cada pessoa gera outro).
+- **Antes de cada `helm upgrade`, quem opera sabe que o volume é a única cópia.** Se quiserem um mínimo manual, um `pg_dump` pontual guardado fora do cluster, **cifrado e nunca no Git**, serve de rede de segurança; ele não substitui o plano 16 e não tem teste de restauração.
+- **Nenhum cliente real (o "segundo cérebro" em uso por pessoas de negócio) depende do serviço** nessa etapa.
+
+## 0. Bloqueadores (sem eles, não ligar, nem na etapa de testes)
+
+- [x] **Publicação das duas imagens.** Feito em 2026-12-18: o `docker build` das duas imagens roda na pipeline, a varredura
+  passou depois da troca da base para `distroless/nodejs22-debian13:nonroot` e o `release` rodou em `main` (PR #11).
+  *Falta conferir:* a visibilidade dos pacotes no GHCR, as duas assinaturas com `cosign verify` (runbook [07](../runbooks/07-deploy-e-imagens.md)) e os digests do artefato do `release`.
 - [ ] **Teste do chart num cluster de laboratório** antes de produção (seção 3). *Prova:* os 12 itens da seção 3.
 - [ ] **Usuário técnico do Sankhya somente leitura** (hoje os testes usaram um usuário com escrita). *Dono: Sankhya.*
   *Prova:* uma tentativa de escrita com esse usuário é recusada pelo ERP.
 - [ ] **Credenciais que passaram por sessões de teste rotacionadas** (usuário técnico, `x-api-key`, senhas de banco).
   *Dono: Sankhya + Plataforma.* *Prova:* runbook [02](../runbooks/02-rotacao-de-credenciais.md) executado, antigas revogadas.
+
+## 0.1. Pendência sem bloqueio na etapa de testes: backup do PostgreSQL
+
+- [ ] **Backup cifrado do PostgreSQL e restauração testada.** O chart não faz backup; o plano está em [16](16-plano-backup-postgresql.md). *Dono: DBA/Infra + Dev.* *Prova:*
+  uma restauração num banco limpo, com `node dist/cli/admin.js grants` rodando sem erro e um login de teste funcionando.
+  **Não bloqueia** a etapa de testes (condições acima). **Bloqueia** a entrada de usuários reais e qualquer dependência de negócio do serviço.
+  *Decisões que faltam* (plano 16, seção 9): armazenamento com Object Lock, RPO/RTO, retenção, guardião da chave `age`, snapshots no cluster.
 
 ## 1. Pré-requisitos externos
 
@@ -104,10 +121,11 @@ Use as imagens publicadas e valores de laboratório (ERP de Quality, `https` ou 
 1. GitHub: cobrança, `production`, CODEOWNERS, ARC → **publicar as imagens** (`image.yml` em `main`).
 2. Cluster de laboratório: seção 3 inteira; corrigir o que quebrar (chart, imagens, `NetworkPolicy`).
 3. Identidade e rede: Entra, hostnames, `https` do ERP, saída da UI.
-4. Backup + restauração do PostgreSQL; criptografia do etcd; usuário técnico somente leitura; rotação das credenciais.
+4. Criptografia do etcd; usuário técnico somente leitura; rotação das credenciais.
 5. `values-prd.yaml` por PR; Secrets à mão; observabilidade e destino da auditoria.
-6. Evals, carga e pentest; RIPD.
-7. Deploy de produção pelo `deploy.yml` (primeira instalação sem `--wait`), conferência da seção 3 em produção, grupo piloto.
+6. **Etapa de testes em produção** (sem backup, condições no início deste documento): deploy pelo `deploy.yml` (primeira instalação sem `--wait`), conferência da seção 3 em produção, testes de ambiente e de integração com usuários de teste.
+7. Evals, carga e pentest; RIPD.
+8. **Antes do uso real:** backup + restauração do PostgreSQL (seção 0.1), depois o grupo piloto.
 
 ## O que este documento não é
 Não prova nada por si: cada caixa só vale com a evidência ao lado. Itens marcados como suposição (uid 999,
@@ -122,7 +140,7 @@ Não prova nada por si: cada caixa só vale com a evidência ao lado. Itens marc
   falhará do mesmo modo; as de terceiros clonam os repositórios delas e não são afetadas.
 - **`trivy-action@0.28.0` não existe** (as tags têm prefixo `v`) e o `v0.28.0` referencia um `setup-trivy` removido:
   trocado por `v0.36.0`, fixado por commit.
-- **`docker build`:** as duas imagens construíram. **Varredura:** reprovou por `libc6` e `libssl3` (acima).
+- **`docker build` e varredura:** as duas imagens construíram. A base `debian12` reprovou por `libc6` e `libssl3`; com a `distroless/nodejs22-debian13:nonroot` a varredura passou e o `release` rodou em `main` (PR #11).
 - **Repositório público:** o histórico e a árvore foram varridos: nenhuma credencial real (só *placeholders* e nomes de
   Secrets). Há duas menções ao IP interno do ERP de Quality (`10.2.18.86`) em `docs/blueprint/13-fase-2-status.md` e
   `docs/testing/e2e-scenario.md`: revise se quer manter a topologia interna visível. O `CODEOWNERS` ainda tem o `TODO` do handle.

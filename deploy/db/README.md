@@ -18,8 +18,8 @@ Com o chart (`deploy/helm/mcp-sankhya`) o PostgreSQL é um `StatefulSet` do pró
 `db-provision` à mão**: um Job de hook o executa com o superusuário do banco do release e senhas aleatórias que o
 chart gera e preserva. Os três logins e os privilégios são os mesmos descritos abaixo (`src/db/access.ts`).
 Com `postgresql.enabled=false` o chart volta ao modelo abaixo (instância externa, DBA, Secrets `mcp-db`, `admin-db`
-e `migrate-db` criados à mão). **O chart não faz backup**: é bloqueador de produção (backup cifrado e teste de
-restauração). Veja `docs/blueprint/14-plano-helm-arc.md`, seção 7.
+e `migrate-db` criados à mão). **O chart não faz backup**: é pendência sem bloqueio na etapa de testes em produção e bloqueia o uso
+real (backup cifrado e teste de restauração). Veja `docs/blueprint/14-plano-helm-arc.md`, seção 7.
 
 ## Primeira vez (um DBA com CREATEROLE)
 1. Crie o banco vazio (`mcp`), em uma instância **sem IP público**.
