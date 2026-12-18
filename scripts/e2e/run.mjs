@@ -831,7 +831,9 @@ async function scenario() {
       const rows = await directGetRows(service, toRequest(code));
       const present = columnNames(rows).filter((c) => !BLOCKED.test(c));
       const have = new Set(present);
-      const missing = entry.sources.filter((c) => !have.has(c));
+      const optional = new Set(entry.optionalSources ?? []);
+      const missing = entry.sources.filter((c) => !have.has(c) && !optional.has(c));
+      const absentOptional = entry.sources.filter((c) => !have.has(c) && optional.has(c));
       const r = await callTool(tool, toArgs(code));
       allBodies.push(r.json);
       const ok = !r.json?.result?.isError && (sc(r)?.items?.length ?? 0) >= 1;
@@ -841,6 +843,7 @@ async function scenario() {
         addonColumns: present,
         projectedSources: entry.sources,
         missingSources: missing,
+        absentOptionalSources: absentOptional,
         mcp: r.json?.result,
         ms: r.ms,
       });
@@ -851,7 +854,7 @@ async function scenario() {
         ok && missing.length === 0,
         ok
           ? missing.length === 0
-            ? `${sc(r).items.length} item(s), ${present.length} add-on columns, all sources present`
+            ? `${sc(r).items.length} item(s), ${present.length} add-on columns, all sources present${absentOptional.length ? ` (optional absent here: ${absentOptional.join(", ")})` : ""}`
             : `missing columns: ${missing.join(", ")}`
           : `error/empty: ${text(r).slice(0, 120)}`,
       );

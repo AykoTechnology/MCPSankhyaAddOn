@@ -20,6 +20,8 @@ export interface ToolEntry {
   inputSchema: z.ZodObject<z.ZodRawShape>;
   /** ERP columns read by the projection (see ToolDefinition.sources). */
   sources: readonly string[];
+  /** Subset of `sources` that some ERP instances do not return (see ToolDefinition). */
+  optionalSources: readonly string[];
   /** Projection exposed for tests and column-coverage checks (input is not validated here). */
   project(record: Record<string, unknown>, input: Record<string, unknown>): unknown;
   register(server: McpServer, deps: ToolDeps, grants: Grants): void;
@@ -34,6 +36,7 @@ function entry<S extends z.ZodRawShape, I extends z.ZodRawShape>(
     maxRecords: def.maxRecords,
     inputSchema: z.object(def.input),
     sources: def.sources,
+    optionalSources: def.optionalSources ?? [],
     project: (record, input) => def.project(record, input as z.infer<z.ZodObject<S>>),
     register(server, deps, grants) {
       const grant = grants.get(def.name);

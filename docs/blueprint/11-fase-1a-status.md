@@ -42,7 +42,7 @@ confirmadas** contra o Quality: rode os casos W01–W07 (ver `prompts/e2e-eviden
 | business group | ok (3 colunas) | — |
 | contract | sem `AD_OPPORIGEM`, `OBSERVACOES`, `prices.AD_PERCDESC` | cabeçalho + `partnerName`, `adjustmentFrequency`; itens com quantidade, valor e meses; ocorrências com descrição |
 | seller | ok (24 colunas) | — |
-| opportunity | com `idOpp` 3056: sem `DATAINICIOCONTRATO`, `DATAFIMCONTRATO`, `ORIGEM`, `CONGELADA`, `DATACANCELAMENTO`, `TIPOOPORTUNIDADE` | removidos; mantidos cabeçalho (21 colunas reais) e itens. O add-on também devolve `contracts` (não projetado) |
+| opportunity | no Quality (`idOpp` 3056) faltam `DATAINICIOCONTRATO`, `DATAFIMCONTRATO`, `ORIGEM`, `CONGELADA`, `DATACANCELAMENTO`, `TIPOOPORTUNIDADE`; **a produção devolve essas colunas** (informado em 2026-12-18) | mantidas como **opcionais** (`optionalSources`): vêm preenchidas em produção e `null` onde o add-on não as envia. Cabeçalho + itens. O add-on também devolve `contracts` (não projetado) |
 
 Datas chegam como `2019-06-01T00:00:00` e são repassadas como texto.
 O telefone do contato não é devolvido pelo add-on no Quality (a coluna `TELEFONE` não vem), então
@@ -132,3 +132,14 @@ o filtro `phone` depende de o add-on casar por outro campo: validar com um núme
 
 ## Fase 1B
 UI de gestão (ADR-0008).
+
+## Validação em produção (2026-12-18)
+Execução somente leitura (`--target production`, ver `docs/testing/production-run.md`): **37/37**.
+Produtos: 12 de 12 idênticos ao retorno direto do add-on (196 colunas cruas contra 4 projetadas);
+p95 de 56 ms em 4 chamadas sequenciais; 25 linhas de auditoria para 25 chamadas; sem segredo nos
+logs. Cobertura de colunas W01–W07 sem colunas faltando (partner 113, contact 17, service 137,
+business group 3, contract 102, opportunity 36, seller 24). Dois pontos que a execução expôs:
+- Um login recusado ("Usuário/Senha inválido.") repetido a cada chamada pode bloquear o usuário
+  técnico. Agora há um período de espera (`SANKHYA_LOGIN_COOLDOWN_MS`, 60 s) e o motivo do ERP é
+  registrado sem segredos.
+- A URL de produção usada no teste é `http`; o serviço implantado exige `https`.
