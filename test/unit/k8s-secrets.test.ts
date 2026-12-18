@@ -114,6 +114,30 @@ describe("check-secret-env", () => {
     }
   });
 
+  it("in chart mode takes no DATABASE_URL and no migrate secret: the release owns the database logins", () => {
+    const noUrl = (t: "mcp" | "admin"): string =>
+      good[t]
+        .split("\n")
+        .filter((l) => !l.startsWith("DATABASE_URL="))
+        .join("\n");
+    for (const t of ["mcp", "admin"] as const) {
+      const r = checkSecretEnv(t, file(noUrl(t)), { chart: true });
+      expect(r.keys).not.toContain("DATABASE_URL");
+    }
+    expect(() => checkSecretEnv("mcp", file(good.mcp), { chart: true })).toThrow(
+      /DATABASE_URL: not in the chart's Secrets/,
+    );
+    expect(() => checkSecretEnv("migrate", file(good.migrate), { chart: true })).toThrow(
+      /no migrate-secrets/,
+    );
+    // Still required without the URL: the other keys, in chart mode too.
+    expect(() => checkSecretEnv("mcp", file("SANKHYA_USER=x1\n"), { chart: true })).toThrow(
+      /SANKHYA_PASSWORD: missing/,
+    );
+    // And without chart mode the URL stays mandatory.
+    expect(() => checkSecretEnv("mcp", file(noUrl("mcp")))).toThrow(/DATABASE_URL: missing/);
+  });
+
   it("refuses a file other users can read, and never echoes the value", () => {
     expect(() => checkSecretEnv("mcp", file(good.mcp, 0o644))).toThrow(/chmod 600/);
   });

@@ -78,7 +78,7 @@ Teste manual com o MCP Inspector: `npx @modelcontextprotocol/inspector` e aponte
 | [11 – Fase 1A: status](docs/blueprint/11-fase-1a-status.md) | Tokens, perfis, 8 tools, proteções de uso, Entra, telemetria, evals |
 | [12 – Fase 1B: status](docs/blueprint/12-fase-1b-status.md) | UI de gestão: login, perfis, tokens, atribuições, aprovação, operação |
 | [13 – Fase 2: status](docs/blueprint/13-fase-2-status.md) | Imagens, Kubernetes, pipeline, Secrets, alertas, papéis de banco |
-| [14 – Plano: Helm chart + ARC](docs/blueprint/14-plano-helm-arc.md) | Briefing para implementar o chart Helm e o piloto de deploy via ARC (ainda não implementado) |
+| [14 – Chart Helm + ARC](docs/blueprint/14-plano-helm-arc.md) | Plano e implementação do chart Helm (`deploy/helm/`) e do deploy por ARC (`deploy/arc/`): divergências, impactos, pendências (nunca aplicado num cluster) |
 | [Runbooks](docs/runbooks/README.md) | Operação: ERP fora, credenciais, revogação, kill switch, LGPD, add-on, deploy |
 | [Cenário E2E e evidências](docs/testing/e2e-scenario.md) | Teste contra o Sankhya real (Dev/Quality), imagem e coleta de evidências |
 | [Roteiro em produção](docs/testing/production-run.md) | Validação do contrato contra o ERP de produção, sem gravar dado de negócio |

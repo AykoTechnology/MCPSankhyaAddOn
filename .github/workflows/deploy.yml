@@ -1,0 +1,141 @@
+# Deploys the Helm chart to the internal cluster from a self-hosted ARC runner that lives INSIDE the cluster.
+# This is a separate workflow on purpose: image.yml publishes and signs images and holds no cluster
+# credentials; this one holds none either (it uses the ServiceAccount of the runner Pod) and never builds.
+# It runs only by hand, only from main, behind the `production` environment (required reviewers), and only
+# for digests whose Sigstore signature binds them to image.yml of this repository.
+# Runbook: docs/runbooks/07-deploy-e-migracoes.md · setup: deploy/arc/README.md.
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      mcp_digest:
+        description: "Digest of the mcp image published by image.yml (sha256:<64 hex>)"
+        required: true
+        type: string
+      admin_digest:
+        description: "Digest of the admin image published by image.yml (sha256:<64 hex>)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Never two deploys at once, and never cancel one halfway (a half-applied release is worse than a queued one).
+concurrency:
+  group: deploy-mcp-sankhya
+  cancel-in-progress: false
+
+env:
+  RELEASE: mcp-sankhya
+  NAMESPACE: mcp-sankhya
+  CHART: deploy/helm/mcp-sankhya
+  VALUES: deploy/helm/mcp-sankhya/values-prd.yaml
+  IMAGE_BASE: ghcr.io/aykotechnology/mcpsankhyaaddon
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ayko-ci-mcpsankhyaaddon-deploy
+    environment: production
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+
+      # Inputs reach the shell only through env, never interpolated into the script.
+      - name: Validate the digests
+        env:
+          MCP_DIGEST: ${{ inputs.mcp_digest }}
+          ADMIN_DIGEST: ${{ inputs.admin_digest }}
+        run: |
+          for d in "$MCP_DIGEST" "$ADMIN_DIGEST"; do
+            if ! printf '%s' "$d" | grep -Eq '^sha256:[a-f0-9]{64}$'; then
+              echo "::error::not a sha256 digest"; exit 1
+            fi
+          done
+          if [ "$MCP_DIGEST" = "$ADMIN_DIGEST" ]; then
+            echo "::error::mcp and admin digests are equal: one of them is wrong"; exit 1
+          fi
+
+      - name: Refuse values that are still placeholders
+        run: |
+          if grep -n "REPLACE" "$VALUES" | grep -v '^[0-9]*:[[:space:]]*#'; then
+            echo "::error::$VALUES still has REPLACE-* values: fill them in a reviewed pull request"; exit 1
+          fi
+
+      - uses: sigstore/cosign-installer@v3
+
+      # The signature must come from image.yml of THIS repository: a digest pushed by anyone else fails here.
+      - name: Verify both images (signature bound to the release workflow)
+        env:
+          MCP_DIGEST: ${{ inputs.mcp_digest }}
+          ADMIN_DIGEST: ${{ inputs.admin_digest }}
+        run: |
+          cosign verify "$IMAGE_BASE/mcp@$MCP_DIGEST" \
+            --certificate-identity-regexp '^https://github.com/AykoTechnology/MCPSankhyaAddOn/' \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          cosign verify "$IMAGE_BASE/admin@$ADMIN_DIGEST" \
+            --certificate-identity-regexp '^https://github.com/AykoTechnology/MCPSankhyaAddOn/' \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+
+      - uses: azure/setup-helm@v4
+      - uses: azure/setup-kubectl@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+
+      - name: Cluster access (the ServiceAccount of this runner Pod)
+        run: |
+          SA=/var/run/secrets/kubernetes.io/serviceaccount
+          TOKEN="$(cat "$SA/token")"
+          echo "::add-mask::$TOKEN"
+          {
+            echo "KUBE_APISERVER=https://kubernetes.default.svc"
+            echo "KUBE_CA=$SA/ca.crt"
+            echo "KUBE_TOKEN=$TOKEN"
+          } >> "$GITHUB_ENV"
+
+      # Key NAMES only: the go-template prints .data keys and never a value.
+      - name: Check the hand-made Secrets hold the expected keys
+        run: |
+          for t in mcp admin; do
+            kubectl --server "$KUBE_APISERVER" --certificate-authority "$KUBE_CA" --token "$KUBE_TOKEN" \
+              -n "$NAMESPACE" get secret "$t-secrets" \
+              -o go-template='{{range $k,$v := .data}}{{$k}}{{"\n"}}{{end}}' \
+              | node scripts/k8s/check-live-keys.mjs "$t"
+          done
+
+      - name: Lint and render (nothing is applied from this output)
+        env:
+          MCP_DIGEST: ${{ inputs.mcp_digest }}
+          ADMIN_DIGEST: ${{ inputs.admin_digest }}
+        run: |
+          helm lint "$CHART" -f "$VALUES" \
+            --set mcp.image.digest="$MCP_DIGEST" --set admin.image.digest="$ADMIN_DIGEST"
+          helm template "$RELEASE" "$CHART" -n "$NAMESPACE" -f "$VALUES" \
+            --set mcp.image.digest="$MCP_DIGEST" --set admin.image.digest="$ADMIN_DIGEST" > /dev/null
+
+      # The first install runs WITHOUT --wait: the hook Jobs (db-provision, release) run after the resources
+      # exist, and the pods restart until the roles and the schema are there. Upgrades can wait.
+      - name: Install or upgrade
+        env:
+          MCP_DIGEST: ${{ inputs.mcp_digest }}
+          ADMIN_DIGEST: ${{ inputs.admin_digest }}
+        run: |
+          KUBE=(--kube-apiserver "$KUBE_APISERVER" --kube-ca-file "$KUBE_CA" --kube-token "$KUBE_TOKEN")
+          WAIT=()
+          if helm status "$RELEASE" -n "$NAMESPACE" "${KUBE[@]}" > /dev/null 2>&1; then
+            WAIT=(--wait --timeout 10m)
+          else
+            echo "first install: no --wait, rollout is checked below"
+          fi
+          helm upgrade --install "$RELEASE" "$CHART" -n "$NAMESPACE" -f "$VALUES" \
+            --set mcp.image.digest="$MCP_DIGEST" --set admin.image.digest="$ADMIN_DIGEST" \
+            "${KUBE[@]}" "${WAIT[@]}"
+
+      - name: Wait for the rollout
+        run: |
+          for d in mcp-sankhya mcp-sankhya-admin; do
+            kubectl --server "$KUBE_APISERVER" --certificate-authority "$KUBE_CA" --token "$KUBE_TOKEN" \
+              -n "$NAMESPACE" rollout status "deploy/$d" --timeout=10m
+          done

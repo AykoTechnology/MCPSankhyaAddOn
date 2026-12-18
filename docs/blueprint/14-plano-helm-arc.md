@@ -1,10 +1,14 @@
 # 14 — Plano: Helm chart + piloto de deploy via ARC
 
-Este documento é o plano de implementação da próxima fatia da Fase 2 (deploy
-real em cluster) — ainda não implementado. Serve como briefing para a sessão
-de agente que for construir o chart Helm e o piloto de deploy via Actions
-Runner Controller (ARC) do GitHub, aplicando as convenções e lições já
-validadas em produção no repositório irmão `AykoTechnology/Helm` (n8n,
+> **Estado (2026-12-18): implementado, nunca aplicado num cluster.** O chart está em
+> `deploy/helm/mcp-sankhya/`, o ARC em `deploy/arc/` e o workflow em `.github/workflows/deploy.yml`.
+> Este documento guarda o plano original; a seção **"Implementação: o que mudou em relação ao plano"**,
+> no fim, lista cada divergência, os riscos aceitos e as pendências. Onde o texto abaixo divergir dela,
+> vale a seção final.
+
+Este documento foi o plano de implementação da fatia de deploy real em cluster. Serviu como briefing
+para construir o chart Helm e o piloto de deploy via Actions Runner Controller (ARC) do GitHub,
+aplicando as convenções e lições já validadas no repositório irmão `AykoTechnology/Helm` (n8n,
 supabase, superset, airflow, openmetadata, appsankhyaom, synapse).
 
 Decisões já tomadas, vinculantes para quem implementar:
@@ -257,3 +261,101 @@ continua 100% manual ou se parte vem de GitHub Secrets no novo workflow.
 - Atualizar este `AGENTS.md`/`CLAUDE.md` com uma seção "Chart Helm +
   piloto ARC" no estilo de catálogo de decisões/bugs reais já usado no
   `AGENTS.md` do `AykoTechnology/Helm`.
+
+---
+
+## 7. Implementação: o que mudou em relação ao plano
+
+### 7.1. O que existe
+
+| Peça | Onde |
+|---|---|
+| Chart (Deployments, Services, PDBs, ConfigMaps, ServiceAccounts, NetworkPolicies, PostgreSQL, Jobs de hook, RBAC de rotação) | `deploy/helm/mcp-sankhya/` |
+| `values.yaml`, `values.schema.json` (recusa chave desconhecida), `values-prd.yaml` (com `REPLACE-*`), `ci/values-ci.yaml` (dados falsos, não roteáveis) | idem |
+| Namespace, RBAC do runner e *values* do scale set | `deploy/arc/` |
+| Workflow de deploy (`workflow_dispatch`, só `main`, `production`) | `.github/workflows/deploy.yml` |
+| Verificador de chaves dos Secrets feitos à mão, no cluster e no arquivo | `scripts/k8s/check-live-keys.mjs`, `scripts/k8s/check-secret-env.mjs --chart` |
+| Testes | `test/unit/helm.test.ts`, `deploy-workflow.test.ts`, `k8s-secrets.test.ts`, `pipeline.test.ts` |
+
+O Kustomize (`deploy/k8s/`) continua e **não foi apagado**: o chart convive com ele até o Helm ser
+validado em produção. Os testes comparam o `securityContext`, as sondas e os recursos dos dois.
+
+### 7.2. Divergências em relação ao plano, e por quê
+
+1. **Sem subchart Bitnami.** O PostgreSQL é um `StatefulSet` próprio com a imagem oficial `postgres:17-bookworm`,
+   fixada por digest (`sha256:d37cf83f…`, resolvido em 2026-12-18 no espelho `public.ecr.aws/docker/library`;
+   **não** conferido no Docker Hub). Motivos: o resto do projeto exige imagem por digest, varrida e assinada;
+   Pod Security `restricted` com raiz somente leitura; TLS verificado pela aplicação; menos tipos de recurso
+   para o RBAC do runner. Não consegui verificar daqui o estado do catálogo de imagens da Bitnami em 2025.
+   O uid/gid 999 da imagem oficial é uma **suposição** (não consegui ler a configuração da imagem).
+2. **Hooks, não "migrar antes com `mcp.enabled=false`".** Os Jobs são hooks do Helm:
+   `db-provision` em `post-install,pre-upgrade,post-upgrade` (peso 0) e `release` em
+   `post-install,pre-upgrade` (peso 10), política `before-hook-creation,hook-succeeded` (um Job que falha fica
+   para ler os logs). O plano sugeria `post-upgrade`, que só roda depois de os Deployments novos subirem
+   (o mesmo impasse que o próprio plano descreve), e desligar `mcp`/`admin` numa release existente apagaria
+   cargas em execução. **A primeira instalação roda sem `--wait`**: os hooks `post-install` rodam depois dos
+   recursos e os pods reiniciam algumas vezes até os papéis e o esquema existirem; depois, `rollout status`.
+   Atualizações usam `--wait`.
+3. **Secrets divididos em dois grupos.**
+   - **Do chart** (gerados, com `helm.sh/resource-policy: keep`): `mcp-sankhya-db-credentials` (senhas, 40
+     caracteres aleatórios, preservadas por `lookup`), `mcp-db`, `admin-db`, `migrate-db` (só `DATABASE_URL`,
+     `sslmode=require`), `mcp-sankhya-postgres-tls` e `mcp-sankhya-postgres-ca` (só a CA pública; certificado
+     por 3650 dias).
+   - **À mão** (credenciais externas): `mcp-secrets` e `admin-secrets`, **sem** `DATABASE_URL`; não há
+     `migrate-secrets`. Os pods leem os dois por `envFrom`. O modo `--chart` do verificador impõe isso.
+4. **TLS verificado.** `sslmode=require` do `pg` verifica cadeia e nome: o servidor usa um certificado com o
+   nome do Service, e os pods confiam na CA por `NODE_EXTRA_CA_CERTS` (Secret só com `ca.crt`).
+5. **Chart publicado: adiado.** O deploy usa o chart do próprio repositório (`deploy/helm/mcp-sankhya`), sem
+   pacote OCI. Publicar no GHCR (e torná-lo público à mão) fica para quando houver mais de um ambiente.
+6. **Workflow separado do `image.yml`.** `image.yml` continua sem credenciais de cluster (regra do
+   `AGENTS.md`). `deploy.yml` é `workflow_dispatch` com os dois digests como *inputs* (opção B do plano), só
+   roda em `main`, atrás do *environment* `production`, e **não constrói nada**. Opção A foi descartada
+   porque `workflow_run` não recebe os `outputs` do job de release.
+7. **`image.yml` ganhou `azure/setup-helm`** no job `verify`, para os testes de renderização rodarem no CI
+   (sem `helm` os testes de renderização são pulados em silêncio: rode-os com `HELM_BIN` ou com `helm` no `PATH`).
+
+### 7.3. Impactos
+
+- **Segurança do cluster:** o runner usa o ServiceAccount `ayko-ci-mcpsankhyaaddon-deploy-sa` com um `Role`
+  só no namespace `mcp-sankhya` (sem `ClusterRole`, sem `*`, sem `exec`, sem apagar PVC, sem criar
+  namespace). **Risco aceito:** o Helm guarda cada release em Secrets de nome variável
+  (`sh.helm.release.v1.*`), então o `Role` precisa de `get/list/create/update/patch/delete` em `secrets` de
+  todo o namespace. Logo, o runner **consegue ler** `mcp-secrets` e `admin-secrets`. Mitigação: só
+  `workflow_dispatch`, só `main`, *environment* `production` com aprovadores, scale set dedicado e efêmero
+  (`maxRunners: 1`), `CODEOWNERS` cobrindo `deploy/`, `.github/workflows/` e `scripts/k8s/` (o *handle* ainda é um `TODO`), e assinatura conferida antes de
+  qualquer acesso ao cluster.
+- **Registro da release:** o Helm guarda os manifestos renderizados (inclusive os Secrets gerados) num Secret
+  do próprio namespace. Quem lê Secrets lê as senhas do banco. O mesmo vale para o `lookup`.
+- **`helm template` mostra segredos descartáveis:** a saída de `helm template` traz senhas aleatórias que não
+  são as do cluster. Nunca aplique essa saída.
+- **Supply chain:** o `cosign verify` dos dois digests contra a identidade do `image.yml` roda antes de
+  qualquer comando no cluster. Um digest empurrado por outro fluxo falha ali.
+- **Rotação:** a senha do banco rotaciona apagando as chaves de `mcp-sankhya-db-credentials` e fazendo um
+  `helm upgrade` (o `db-provision` roda de novo); a do superusuário só vale no `initdb` e é manual.
+  Runbook 02 atualizado.
+- **Custo operacional novo:** o PostgreSQL deixa de ser infraestrutura de um DBA e passa a ser responsabilidade
+  desta equipe (volume, atualização de versão menor, backup).
+
+### 7.4. Pendências (nada disso foi feito nem verificado)
+
+- **Bloqueador de go-live: backup do PostgreSQL.** O chart não faz backup. Sem backup cifrado e um teste de
+  restauração (`deploy/db/README.md`), não ligue produção.
+- **Nunca aplicado num cluster**, nem renderizado por `kubectl apply`. Validado só por `helm lint`,
+  `helm template` (31 recursos), `kubeconform` (Kubernetes 1.34) e pelos testes.
+- **`docker build` nunca executado.** Sem imagens publicadas (cobrança do GitHub Actions) não há digest real
+  para o `deploy.yml`.
+- **Comportamento em tempo de execução não verificado:** uid 999 da imagem do PostgreSQL com raiz somente
+  leitura e `fsGroup`, `hostssl` com `scram-sha-256`, e o certificado casando com o nome do Service.
+- **`values-prd.yaml`:** todos os `REPLACE-*` (URL do ERP, URL e *tenant* da UI, CIDR do ERP, proxy de saída,
+  grupo de operadores) precisam de um PR revisado. O workflow recusa enquanto restar um.
+- **Secrets à mão:** `mcp-secrets` e `admin-secrets` continuam manuais (`check-secret-env.mjs --chart`); o
+  workflow só confere os **nomes** das chaves.
+- **ARC:** versão do `gha-runner-scale-set` igual à do `arc-gha-rs-controller` instalado; Secret de acesso ao
+  GitHub (de preferência GitHub App); imagem do runner fixada por digest; `ayko-ci-mcpsankhyaaddon-deploy-sa`
+  criado antes do primeiro job.
+- **GitHub:** *environment* `production` com *required reviewers*; `CODEOWNERS` com o *handle* real;
+  cobrança do Actions.
+- **Imagens privadas no GHCR:** podem exigir `image.pullSecrets` (credencial externa).
+- **Saída até o Entra:** `networkPolicy.admin.graphEgress` (proxy de saída) ou política por nome (Cilium/Calico).
+- **Mantidos como estavam:** URL `https` do ERP de produção, usuário técnico somente leitura no Sankhya,
+  rotação das credenciais que passaram por sessões de teste, registro do app Web no Entra.

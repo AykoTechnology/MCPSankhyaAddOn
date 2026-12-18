@@ -3,3 +3,5 @@ coverage
 node_modules
 package-lock.json
 *.md
+# Go templates, not YAML: prettier cannot parse them (helm lint and the tests check these).
+deploy/helm/*/templates

@@ -1,0 +1,14 @@
+apiVersion: v2
+name: mcp-sankhya
+description: >-
+  Read-only MCP server over the Ayko Connect (Sankhya) Get services: data plane (/mcp), management
+  UI (admin) and an in-cluster PostgreSQL, internal cluster only (no Ingress). Translates deploy/k8s
+  without loosening any of its security settings (docs/blueprint/14-plano-helm-arc.md).
+type: application
+version: 0.1.0
+# Not the image tags: images are always pulled by digest (mcp.image.digest / admin.image.digest).
+appVersion: "0.1.0"
+kubeVersion: ">=1.27.0-0"
+# No remote dependencies on purpose: the database is a small StatefulSet in this chart, with an image
+# pinned by digest, so that nothing in the release is pulled by a movable tag or from a catalog that
+# can change its terms (see docs/blueprint/14-plano-helm-arc.md, "Decisões de implementação").

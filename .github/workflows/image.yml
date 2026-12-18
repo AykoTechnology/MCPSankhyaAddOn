@@ -29,6 +29,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci --ignore-scripts
+      # helm is needed so test/unit/helm.test.ts renders the chart instead of skipping those tests.
+      - uses: azure/setup-helm@v4
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format

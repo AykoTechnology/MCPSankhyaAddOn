@@ -1,0 +1,88 @@
+# Non-secret settings only. Credentials never go in values: the Sankhya login, the API key, the OIDC and
+# Entra secrets live in the Secrets `mcp-secrets` and `admin-secrets` (created by hand from env files
+# kept outside the repository, see deploy/helm/mcp-sankhya/README.md); the database logins are generated
+# by this chart into Secrets of its own. A site's real values go in a reviewed file such as
+# values-prd.yaml, never in this file. Fields left empty make the chart refuse to render.
+
+image:
+  registry: ghcr.io
+  pullPolicy: IfNotPresent
+  # Names of existing docker-registry Secrets, needed only while the GHCR packages are private.
+  pullSecrets: []
+
+mcp:
+  replicas: 2
+  image:
+    repository: aykotechnology/mcpsankhyaaddon/mcp
+    digest: "" # sha256:<64 hex>, always set by the deploy workflow; a tag is not accepted
+  sankhyaBaseUrl: "" # https only (the data plane refuses http outside dev)
+  # Names clients and probes use to reach the Service; anything else is refused (DNS-rebinding guard).
+  allowedHosts:
+    - mcp-sankhya.mcp-sankhya.svc.cluster.local
+    - mcp-sankhya.mcp-sankhya.svc
+    - mcp-sankhya
+  # Extra NON-secret environment variables (limits, timeouts, OTEL_EXPORTER_OTLP_ENDPOINT...).
+  extraConfig: {}
+  resources:
+    requests: { cpu: 100m, memory: 192Mi }
+    limits: { memory: 384Mi }
+
+admin:
+  replicas: 2
+  image:
+    repository: aykotechnology/mcpsankhyaaddon/admin
+    digest: ""
+  publicUrl: "" # https URL users type; the UI refuses any other Host, probes included
+  oidc:
+    issuer: "" # https://login.microsoftonline.com/<tenant>/v2.0
+    tenantId: ""
+  extraConfig: {}
+  resources:
+    requests: { cpu: 100m, memory: 160Mi }
+    limits: { memory: 320Mi }
+
+# PostgreSQL in this release: one StatefulSet, image pinned by digest, TLS with a CA generated here
+# and trusted by the pods (NODE_EXTRA_CA_CERTS), password-only logins over TLS, restricted Pod Security.
+postgresql:
+  enabled: true
+  image:
+    registry: public.ecr.aws/docker/library # mirror of the Docker official image (same digest)
+    repository: postgres
+    # postgres:17-bookworm index digest, resolved 2026-12-18 from the public ECR mirror; bump deliberately.
+    digest: sha256:d37cf83f425854e3332fe14def56d7f1562ee512fe7b7888b9754e3b62d32a85
+  database: mcp
+  # The official Debian image runs as the `postgres` user, uid/gid 999.
+  uid: 999
+  persistence:
+    size: 10Gi
+    storageClassName: "" # "" = the cluster default
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+
+# Used only with postgresql.enabled=false: an instance you run elsewhere, provisioned by a DBA
+# (deploy/db/README.md). You then create the Secrets mcp-db, admin-db and migrate-db yourself
+# (key DATABASE_URL, one login each) and the chart skips the in-cluster database and db-provision.
+database:
+  external:
+    host: ""
+    port: 5432
+    name: mcp
+    caSecret: "" # existing Secret with the key ca.crt (public CA of the instance); "" = system CAs
+
+# Default deny both ways plus one allow per real flow (see deploy/k8s/base/networkpolicies.yaml).
+# NetworkPolicy filters by IP: where Graph/login.microsoftonline.com must go through a corporate
+# egress proxy, list the proxy; with Cilium/Calico FQDN policies replace the rule.
+networkPolicy:
+  mcp:
+    erp: { cidr: "", port: 443 } # the Sankhya ERP; required
+    otlp: { cidr: "", port: 4318 } # optional collector; empty = no egress
+  admin:
+    graphEgress: [] # [{ cidr: 10.0.0.40/32, port: 443 }]; empty = the Entra sync fails closed
+  externalDatabase: { cidr: "", port: 5432 } # only with postgresql.enabled=false
+
+rbac:
+  secretOperators:
+    # A small platform group allowed to get/update/patch mcp-secrets and admin-secrets, and to create
+    # Secrets. list/watch are never granted: they return every value in the namespace.
+    groups: []

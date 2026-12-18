@@ -1,0 +1,35 @@
+# Production values. Non-secret settings only (credentials live in Kubernetes Secrets, see README.md).
+# Every REPLACE-* below must be filled by a reviewed pull request before the first deploy: the deploy
+# workflow refuses to run while any REPLACE remains. The image digests are NOT set here: the workflow
+# passes the digests of the images it just verified (cosign) with --set.
+
+mcp:
+  sankhyaBaseUrl: https://REPLACE-erp.internal.example # https only; the data plane refuses http in prd
+  allowedHosts:
+    - mcp-sankhya.mcp-sankhya.svc.cluster.local
+    - mcp-sankhya.mcp-sankhya.svc
+    - mcp-sankhya
+  # Non-secret tuning and the OTLP collector, for example:
+  # extraConfig:
+  #   OTEL_EXPORTER_OTLP_ENDPOINT: http://REPLACE-otel-collector.observability.svc:4318
+
+admin:
+  publicUrl: https://REPLACE-admin.internal.example # the name users type; no path
+  oidc:
+    issuer: https://login.microsoftonline.com/REPLACE-tenant-guid/v2.0
+    tenantId: REPLACE-tenant-guid
+
+networkPolicy:
+  mcp:
+    erp: { cidr: REPLACE-erp-ip/32, port: 443 }
+    # otlp: { cidr: REPLACE-collector-ip/32, port: 4318 }
+  admin:
+    # The UI reaches Microsoft Graph and login.microsoftonline.com. NetworkPolicy filters by IP, so list
+    # the corporate egress proxy here (or replace the rule with an FQDN policy of your CNI).
+    graphEgress:
+      - { cidr: REPLACE-egress-proxy-ip/32, port: 443 }
+
+rbac:
+  secretOperators:
+    groups:
+      - REPLACE-platform-secrets-operators

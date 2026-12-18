@@ -1,0 +1,30 @@
+# Non-secret settings only. Secrets are the Kubernetes Secrets named in the Deployments.
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: mcp-config, namespace: mcp-sankhya }
+data:
+  MCP_ENV: prd
+  MCP_HOST: 0.0.0.0
+  MCP_PORT: "8080"
+  MCP_AUTO_MIGRATE: "false"
+  # One JSON line per call on stdout, tagged "stream":"audit" (the root filesystem is read-only).
+  AUDIT_LOG_FILE: stdout
+  MCP_ALLOWED_HOSTS: {{ join "," .Values.mcp.allowedHosts | quote }}
+  SANKHYA_BASE_URL: {{ .Values.mcp.sankhyaBaseUrl | quote }}
+  {{- range $k, $v := .Values.mcp.extraConfig }}
+  {{ $k }}: {{ $v | toString | quote }}
+  {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: admin-config, namespace: mcp-sankhya }
+data:
+  MCP_ENV: prd
+  ADMIN_HOST: 0.0.0.0
+  ADMIN_PORT: "8081"
+  ADMIN_PUBLIC_URL: {{ .Values.admin.publicUrl | quote }}
+  ADMIN_OIDC_ISSUER: {{ .Values.admin.oidc.issuer | quote }}
+  ADMIN_OIDC_TENANT_ID: {{ .Values.admin.oidc.tenantId | quote }}
+  {{- range $k, $v := .Values.admin.extraConfig }}
+  {{ $k }}: {{ $v | toString | quote }}
+  {{- end }}

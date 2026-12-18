@@ -10,6 +10,18 @@ Duas imagens do mesmo commit: `mcp-sankhya` (plano de dados) e `mcp-sankhya-admi
 3. **Subir a UI.** Ela também confere as migrações antes de ouvir.
 4. Conferir `/readyz` do `/mcp` e `/healthz` da UI.
 
+## Com o chart Helm (`deploy/helm/mcp-sankhya`)
+O fluxo acima vira a ordem dos hooks do Helm; quem dispara é `.github/workflows/deploy.yml` (`deploy/arc/README.md`).
+- **Ordem:** `pre-upgrade`: `db-provision` (peso 0) e `release` (peso 10) rodam **antes** de os Deployments novos
+  subirem. **Primeira instalação:** `post-install`: os recursos sobem primeiro e os hooks depois, então a instalação
+  **não usa `--wait`**; os pods reiniciam algumas vezes (`MCP_AUTO_MIGRATE=false`) até os papéis e o esquema existirem.
+  Confira com `kubectl -n mcp-sankhya rollout status deploy/mcp-sankhya deploy/mcp-sankhya-admin`.
+- **Job que falhou** fica no namespace: `kubectl -n mcp-sankhya logs job/mcp-sankhya-release` (ou `-db-provision`).
+  O próximo `helm upgrade` o recria (`before-hook-creation`).
+- **Voltar atrás:** `helm rollback mcp-sankhya <revisão> -n mcp-sankhya` volta os Deployments e as ConfigMaps, **não** o
+  esquema. Os Secrets do banco não voltam (têm `resource-policy: keep` e são preservados).
+- **Digests:** o workflow recebe os dois digests como *inputs* e confere a assinatura de ambos antes de tocar o cluster.
+
 ## Release: por digest e com a assinatura conferida
 A pipeline (`.github/workflows/image.yml`) publica `mcp` e `admin` por digest, assinados com cosign
 (sem chave), e entrega os manifests com os digests já preenchidos (`scripts/release/set-digests.mjs`).

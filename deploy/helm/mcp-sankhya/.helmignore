@@ -1,0 +1,6 @@
+.git/
+*.swp
+*.bak
+*.tmp
+ci/
+README.md.tmpl

@@ -43,5 +43,8 @@ navegador. Quem compromete um não deveria herdar o outro.
 - **Plataforma:** Kubernetes interno, sem exposição pública, só rede interna com acesso ao serviço do
   Sankhya. Metas de `NetworkPolicy`: `mcp` com saída só para ERP, banco e coletor OTLP; `admin` com
   saída só para banco, Graph e `login.microsoftonline.com`, sem rota até o ERP.
+- **Chart Helm** (`deploy/helm/mcp-sankhya`) descreve os mesmos dois processos, mais um PostgreSQL
+  do próprio release; o deploy é feito por um runner ARC dentro do cluster (`deploy.yml`), separado do
+  `image.yml`. O Kustomize permanece até o chart ser validado. Ver `docs/blueprint/14-plano-helm-arc.md`.
 - Os digests das imagens-base mudam com o tempo: o Renovate (`docker:pinDigests`) propõe as
   atualizações por PR.

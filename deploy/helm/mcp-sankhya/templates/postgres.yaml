@@ -1,0 +1,114 @@
+{{- if .Values.postgresql.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: mcp-sankhya-postgres-config, namespace: mcp-sankhya }
+data:
+  # TLS is mandatory: there is no plain `host` line, so a client that does not speak TLS is refused.
+  pg_hba.conf: |
+    local   all   postgres                 peer
+    hostssl all   all        0.0.0.0/0     scram-sha-256
+    hostssl all   all        ::/0          scram-sha-256
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-sankhya-postgres
+  namespace: mcp-sankhya
+  labels: { app.kubernetes.io/name: mcp-sankhya-postgres, app.kubernetes.io/component: database }
+spec:
+  type: ClusterIP
+  selector: { app.kubernetes.io/name: mcp-sankhya-postgres }
+  ports: [{ name: postgres, port: 5432, targetPort: postgres }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mcp-sankhya-postgres
+  namespace: mcp-sankhya
+  labels: { app.kubernetes.io/name: mcp-sankhya-postgres, app.kubernetes.io/component: database }
+spec:
+  replicas: 1
+  serviceName: mcp-sankhya-postgres
+  selector:
+    matchLabels: { app.kubernetes.io/name: mcp-sankhya-postgres }
+  persistentVolumeClaimRetentionPolicy: { whenDeleted: Retain, whenScaled: Retain }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: mcp-sankhya-postgres, app.kubernetes.io/component: database }
+    spec:
+      serviceAccountName: postgres
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      {{- include "mcp.pullSecrets" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.postgresql.uid }}
+        runAsGroup: {{ .Values.postgresql.uid }}
+        fsGroup: {{ .Values.postgresql.uid }}
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: postgres
+          image: {{ printf "%s/%s@%s" .Values.postgresql.image.registry .Values.postgresql.image.repository .Values.postgresql.image.digest | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - -c
+            - ssl=on
+            - -c
+            - ssl_cert_file=/etc/postgres-tls/tls.crt
+            - -c
+            - ssl_key_file=/etc/postgres-tls/tls.key
+            - -c
+            - hba_file=/etc/postgres-config/pg_hba.conf
+            - -c
+            - password_encryption=scram-sha-256
+          ports: [{ name: postgres, containerPort: 5432 }]
+          env:
+            - { name: POSTGRES_USER, value: postgres }
+            - { name: POSTGRES_DB, value: {{ .Values.postgresql.database | quote }} }
+            - { name: POSTGRES_INITDB_ARGS, value: "--data-checksums" }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: mcp-sankhya-db-credentials, key: POSTGRES_PASSWORD } }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources: {{ toYaml .Values.postgresql.resources | nindent 12 }}
+          startupProbe:
+            exec: { command: [pg_isready, -h, /var/run/postgresql, -U, postgres] }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec: { command: [pg_isready, -h, /var/run/postgresql, -U, postgres] }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec: { command: [pg_isready, -h, /var/run/postgresql, -U, postgres] }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: run, mountPath: /var/run/postgresql }
+            - { name: tmp, mountPath: /tmp }
+            - { name: tls, mountPath: /etc/postgres-tls, readOnly: true }
+            - { name: config, mountPath: /etc/postgres-config, readOnly: true }
+      volumes:
+        - { name: run, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 64Mi } }
+        # 0640 + fsGroup: the key is root-owned and group-readable, which PostgreSQL accepts.
+        - name: tls
+          secret: { secretName: mcp-sankhya-postgres-tls, defaultMode: 0640 }
+        - name: config
+          configMap: { name: mcp-sankhya-postgres-config }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.postgresql.persistence.storageClassName }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources: { requests: { storage: {{ .Values.postgresql.persistence.size | quote }} } }
+{{- end }}
