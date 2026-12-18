@@ -32,6 +32,22 @@ limites de filhos (10 contatos, 50 itens, 20 ocorrências), máscaras `cpf|email
 suporte a colunas de filhos, e `sources` por tool. 99 testes passam. As colunas ainda **não foram
 confirmadas** contra o Quality: rode os casos W01–W07 (ver `prompts/e2e-evidence.md`).
 
+## Cobertura de colunas no Quality real (2026-12-18, casos W01–W07)
+
+| Tool | Resultado | Ajuste feito |
+|---|---|---|
+| partner | colunas ok; contatos sem `CARGO` e `TELEFONE` | contatos agora `codContato, name, email, active` |
+| contact | sem `CARGO`, `TELEFONE`, `CPF`, `CNPJ` | saída `email, active, personType` (filtros por `document`/`phone` mantidos) |
+| service | ok (136 colunas) | — |
+| business group | ok (3 colunas) | — |
+| contract | sem `AD_OPPORIGEM`, `OBSERVACOES`, `prices.AD_PERCDESC` | cabeçalho + `partnerName`, `adjustmentFrequency`; itens com quantidade, valor e meses; ocorrências com descrição |
+| seller | ok (24 colunas) | — |
+| opportunity | **não confirmada**: o código informado (4272) não existe como `idOpp` | rodar de novo com um `--opp` válido |
+
+Datas chegam como `2019-06-01T00:00:00` e são repassadas como texto.
+O telefone do contato não é devolvido pelo add-on no Quality (a coluna `TELEFONE` não vem), então
+o filtro `phone` depende de o add-on casar por outro campo: validar com um número real.
+
 ## Ainda na Fase 1A
 Sincronização Entra (Graph) atrás de uma interface, guardas (rate limit, bulkhead por usuário,
 cache com single-flight, circuit breaker), as tools da Onda 1, OpenTelemetry, recurso

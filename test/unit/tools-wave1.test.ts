@@ -126,7 +126,7 @@ describe("sankhya_partner_get", () => {
         {
           fields: new Set(["codParc", "document", "contacts"]),
           maxRecords: undefined,
-          masks: { document: "cpf", "contacts.email": "email", "contacts.phone": "last4" },
+          masks: { document: "cpf", "contacts.email": "email" },
         },
       ],
     ]);
@@ -139,7 +139,6 @@ describe("sankhya_partner_get", () => {
     expect(p?.["document"]).toBe("***.***.***-01");
     expect((p?.["contacts"] as Record<string, string>[])[0]).toMatchObject({
       email: "c***@exemplo.com",
-      phone: "*********0000",
     });
     expect(p).not.toHaveProperty("name");
   });
@@ -238,14 +237,14 @@ describe("sankhya_contract_get", () => {
       CODEMP: 1,
       DTCONTRATO: "2026-01-10",
       ATIVO: "S",
-      OBSERVACOES: "line1\u0000line2",
+      NOMEPARC: "Cliente Exemplo",
       items: Array.from({ length: 60 }, (_, i) => ({ CODPROD: i + 1 })),
       occurrences: Array.from({ length: 30 }, (_, i) => ({
         CODPROD: 1,
         CODOCOR: i + 1,
         DTOCOR: "d",
       })),
-      prices: [{ CODPROD: 1, REFERENCIA: "2026-01", VALOR: "99.9", AD_PERCDESC: 5 }],
+      prices: [{ CODPROD: 1, REFERENCIA: "2026-01", VALOR: "99.9" }],
     },
   ];
 
@@ -259,7 +258,7 @@ describe("sankhya_contract_get", () => {
       occurrences: null,
       prices: null,
     });
-    expect(c?.["notes"]).toBe("line1 line2");
+    expect(c?.["partnerName"]).toBe("Cliente Exemplo");
   });
 
   it("caps children: 50 items, the 20 most recent occurrences", async () => {

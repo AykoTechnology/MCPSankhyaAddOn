@@ -23,9 +23,8 @@ const input = {
 const contact = z.object({
   codContato: z.number().int().nullable(),
   name: z.string().nullable(),
-  role: z.string().nullable(),
   email: z.string().nullable(),
-  phone: z.string().nullable(),
+  active: z.boolean().nullable(),
 });
 
 const item = {
@@ -67,9 +66,8 @@ export const partnerGet: ToolDefinition<typeof input, typeof item> = {
       ? mapChildren(r["contacts"], MAX_CONTACTS, (c) => ({
           codContato: toInt(c["CODCONTATO"]),
           name: cleanText(c["NOMECONTATO"], 120),
-          role: cleanText(c["CARGO"], 60),
           email: cleanText(c["EMAIL"], 120),
-          phone: cleanText(c["TELEFONE"], 30),
+          active: toFlag(c["ATIVO"]),
         }))
       : null,
   }),
@@ -85,9 +83,8 @@ export const partnerGet: ToolDefinition<typeof input, typeof item> = {
     "CODVEND",
     "contacts.CODCONTATO",
     "contacts.NOMECONTATO",
-    "contacts.CARGO",
     "contacts.EMAIL",
-    "contacts.TELEFONE",
+    "contacts.ATIVO",
   ],
   maxRecords: 3,
   summarize: (n) => (n === 0 ? "No partner found." : `${String(n)} partner(s) found.`),

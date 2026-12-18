@@ -23,18 +23,28 @@ const item = {
   numContrato: z.number().int().nullable(),
   codParc: z.number().int().nullable(),
   codEmp: z.number().int().nullable(),
+  partnerName: z.string().nullable(),
   startDate: z.string().nullable(),
   adjustmentBaseDate: z.string().nullable(),
+  adjustmentFrequency: z.number().nullable(),
   active: z.boolean().nullable(),
-  opportunityOrigin: z.string().nullable(),
-  notes: z.string().nullable(),
-  items: z.array(z.object({ codProd: z.number().int().nullable() })).nullable(),
+  items: z
+    .array(
+      z.object({
+        codProd: z.number().int().nullable(),
+        quantity: z.number().nullable(),
+        unitValue: z.number().nullable(),
+        months: z.number().nullable(),
+      }),
+    )
+    .nullable(),
   occurrences: z
     .array(
       z.object({
         codProd: z.number().int().nullable(),
         codOcor: z.number().int().nullable(),
         date: z.string().nullable(),
+        description: z.string().nullable(),
       }),
     )
     .nullable(),
@@ -44,7 +54,6 @@ const item = {
         codProd: z.number().int().nullable(),
         reference: z.string().nullable(),
         value: z.number().nullable(),
-        discountPercent: z.number().nullable(),
       }),
     )
     .nullable(),
@@ -66,13 +75,18 @@ export const contractGet: ToolDefinition<typeof input, typeof item> = {
     numContrato: toInt(r["NUMCONTRATO"]),
     codParc: toInt(r["CODPARC"]),
     codEmp: toInt(r["CODEMP"]),
+    partnerName: cleanText(r["NOMEPARC"], 120),
     startDate: toDateText(r["DTCONTRATO"]),
     adjustmentBaseDate: toDateText(r["DTBASEREAJ"]),
+    adjustmentFrequency: toNumber(r["FREQREAJ"]),
     active: toFlag(r["ATIVO"]),
-    opportunityOrigin: cleanText(r["AD_OPPORIGEM"], 60),
-    notes: cleanText(r["OBSERVACOES"], 500),
     items: i.includeItems
-      ? mapChildren(r["items"], MAX_CONTRACT_ITEMS, (c) => ({ codProd: toInt(c["CODPROD"]) }))
+      ? mapChildren(r["items"], MAX_CONTRACT_ITEMS, (c) => ({
+          codProd: toInt(c["CODPROD"]),
+          quantity: toNumber(c["QTDEPREVISTA"]),
+          unitValue: toNumber(c["VLRUNIT"]),
+          months: toNumber(c["QTDMESES"]),
+        }))
       : null,
     occurrences: i.includeOccurrences
       ? mapChildren(
@@ -82,6 +96,7 @@ export const contractGet: ToolDefinition<typeof input, typeof item> = {
             codProd: toInt(o["CODPROD"]),
             codOcor: toInt(o["CODOCOR"]),
             date: toDateText(o["DTOCOR"]),
+            description: cleanText(o["DESCRICAO"], 300),
           }),
         )
       : null,
@@ -90,27 +105,29 @@ export const contractGet: ToolDefinition<typeof input, typeof item> = {
           codProd: toInt(p["CODPROD"]),
           reference: toDateText(p["REFERENCIA"]),
           value: toNumber(p["VALOR"]),
-          discountPercent: toNumber(p["AD_PERCDESC"]),
         }))
       : null,
   }),
   sources: [
     "NUMCONTRATO",
     "CODPARC",
+    "NOMEPARC",
     "CODEMP",
     "DTCONTRATO",
     "DTBASEREAJ",
+    "FREQREAJ",
     "ATIVO",
-    "AD_OPPORIGEM",
-    "OBSERVACOES",
     "items.CODPROD",
+    "items.QTDEPREVISTA",
+    "items.VLRUNIT",
+    "items.QTDMESES",
     "occurrences.CODPROD",
     "occurrences.CODOCOR",
     "occurrences.DTOCOR",
+    "occurrences.DESCRICAO",
     "prices.CODPROD",
     "prices.REFERENCIA",
     "prices.VALOR",
-    "prices.AD_PERCDESC",
   ],
   maxRecords: 1,
   summarize: (n) => (n === 0 ? "No contract found." : `${String(n)} contract found.`),

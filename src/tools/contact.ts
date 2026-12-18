@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { cleanText, toInt } from "../data/sanitize.js";
+import { cleanText, toFlag, toInt } from "../data/sanitize.js";
 import type { ToolDefinition } from "./framework.js";
 import { documentInput } from "./partner.js";
 
@@ -26,10 +26,9 @@ const item = {
   codParc: z.number().int().nullable(),
   codContato: z.number().int().nullable(),
   name: z.string().nullable(),
-  role: z.string().nullable(),
   email: z.string().nullable(),
-  phone: z.string().nullable(),
-  document: z.string().nullable(),
+  active: z.boolean().nullable(),
+  personType: z.string().nullable(),
 };
 
 export const contactGet: ToolDefinition<typeof input, typeof item> = {
@@ -56,15 +55,11 @@ export const contactGet: ToolDefinition<typeof input, typeof item> = {
     codParc: toInt(r["CODPARC"]),
     codContato: toInt(r["CODCONTATO"]),
     name: cleanText(r["NOMECONTATO"], 120),
-    role: cleanText(r["CARGO"], 60),
     email: cleanText(r["EMAIL"], 120),
-    phone: cleanText(r["TELEFONE"], 30),
-    document: cleanText(
-      [r["CPF"], r["CNPJ"]].find((v) => typeof v === "string" && v !== ""),
-      20,
-    ),
+    active: toFlag(r["ATIVO"]),
+    personType: cleanText(r["TIPPESSOA"], 1),
   }),
-  sources: ["CODPARC", "CODCONTATO", "NOMECONTATO", "CARGO", "EMAIL", "TELEFONE", "CPF", "CNPJ"],
+  sources: ["CODPARC", "CODCONTATO", "NOMECONTATO", "EMAIL", "ATIVO", "TIPPESSOA"],
   maxRecords: 10,
   summarize: (n) => (n === 0 ? "No contact found." : `${String(n)} contact(s) found.`),
 };
