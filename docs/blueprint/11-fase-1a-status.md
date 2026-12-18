@@ -42,7 +42,7 @@ confirmadas** contra o Quality: rode os casos W01–W07 (ver `prompts/e2e-eviden
 | business group | ok (3 colunas) | — |
 | contract | sem `AD_OPPORIGEM`, `OBSERVACOES`, `prices.AD_PERCDESC` | cabeçalho + `partnerName`, `adjustmentFrequency`; itens com quantidade, valor e meses; ocorrências com descrição |
 | seller | ok (24 colunas) | — |
-| opportunity | no Quality (`idOpp` 3056) faltam `DATAINICIOCONTRATO`, `DATAFIMCONTRATO`, `ORIGEM`, `CONGELADA`, `DATACANCELAMENTO`, `TIPOOPORTUNIDADE`; **a produção devolve essas colunas** (informado em 2026-12-18) | mantidas como **opcionais** (`optionalSources`): vêm preenchidas em produção e `null` onde o add-on não as envia. Cabeçalho + itens. O add-on também devolve `contracts` (não projetado) |
+| opportunity | no Quality (`idOpp` 3056) faltam `DATAINICIOCONTRATO`, `DATAFIMCONTRATO`, `ORIGEM`, `CONGELADA`, `DATACANCELAMENTO`, `TIPOOPORTUNIDADE`; **a produção devolve essas colunas** (confirmado na execução de 2026-12-18 15:38: W06 sem nenhuma opcional ausente) | mantidas como **opcionais** (`optionalSources`): vêm preenchidas em produção e `null` onde o add-on não as envia. Cabeçalho + itens. O add-on também devolve `contracts` (não projetado) |
 
 Datas chegam como `2019-06-01T00:00:00` e são repassadas como texto.
 O telefone do contato não é devolvido pelo add-on no Quality (a coluna `TELEFONE` não vem), então
@@ -143,3 +143,5 @@ business group 3, contract 102, opportunity 36, seller 24). Dois pontos que a ex
   técnico. Agora há um período de espera (`SANKHYA_LOGIN_COOLDOWN_MS`, 60 s) e o motivo do ERP é
   registrado sem segredos.
 - A URL de produção usada no teste é `http`; o serviço implantado exige `https`.
+
+Segunda execução em produção, já com as colunas opcionais de oportunidade: **37/37**, `W06` sem coluna opcional ausente (as seis existem), p95 de 101 ms, 32 linhas de auditoria para 32 chamadas, nenhuma falha de login.
