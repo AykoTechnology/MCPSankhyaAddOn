@@ -357,8 +357,10 @@ async function baseline() {
     },
   );
   const session = login.json?.responseBody?.jsessionid?.$;
-  if (!session) loginRefusedReason = loginReason(login);
-  throw new Error(`baseline login failed (${loginRefusedReason})`);
+  if (!session) {
+    loginRefusedReason = loginReason(login);
+    throw new Error(`baseline login failed (${loginRefusedReason})`);
+  }
   const list = await sankhyaCall(
     "/aykoconnect/service.sbr",
     "AykoProductRegistrationSP.Get",
@@ -418,8 +420,10 @@ async function directGetRows(serviceName, request) {
     { requestBody: { NOMUSU: { $: env.SANKHYA_USER }, INTERNO: { $: env.SANKHYA_PASSWORD } } },
   );
   const session = login.json?.responseBody?.jsessionid?.$;
-  if (!session) loginRefusedReason = loginReason(login);
-  throw new Error(`direct login failed (${loginRefusedReason})`);
+  if (!session) {
+    loginRefusedReason = loginReason(login);
+    throw new Error(`direct login failed (${loginRefusedReason})`);
+  }
   try {
     const r = await sankhyaCall(
       "/aykoconnect/service.sbr",
