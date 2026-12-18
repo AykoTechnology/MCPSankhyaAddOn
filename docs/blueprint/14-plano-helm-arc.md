@@ -48,7 +48,7 @@ Fatos confirmados (conferidos no código/documentação, não suposição):
     `needs.image.outputs.mcp`/`.admin` (os digests) no job `release`. Não
     mexer nesse workflow de build/publish — só consumir o resultado dele.
   - As duas rodam como usuário numérico não-root `65532:65532`
-    (`gcr.io/distroless/nodejs22-debian12:nonroot`), sem shell.
+    (`gcr.io/distroless/nodejs22-debian13:nonroot`; a base debian12 reprovou na varredura por `libc6`/`libssl3`), sem shell.
 - **Namespace fixo: `mcp-sankhya`** — hardcoded em todo lugar
   (`MCP_ALLOWED_HOSTS: mcp-sankhya.mcp-sankhya.svc.cluster.local,...`,
   NetworkPolicies, etc.). O chart precisa de um guard `fail()` exigindo

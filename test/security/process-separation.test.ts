@@ -152,7 +152,7 @@ describe("process separation: images", () => {
       .filter((image) => image !== "runtime");
     expect(external).toHaveLength(2);
     for (const image of external) expect(image, image).toMatch(/@sha256:[0-9a-f]{64}$/);
-    expect(stage("runtime")).toContain("gcr.io/distroless/nodejs22-debian12:nonroot@sha256:");
+    expect(stage("runtime")).toContain("gcr.io/distroless/nodejs22-debian13:nonroot@sha256:");
     expect(instructions(stage("runtime"))).toContain("USER 65532:65532");
   });
 

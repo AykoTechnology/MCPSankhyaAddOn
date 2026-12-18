@@ -28,9 +28,9 @@ RUN mkdir -p /out/mcp /out/admin \
  && rm -f /out/admin/dist/http.js /out/admin/dist/stdio.js /out/admin/dist/app.js \
           /out/admin/dist/server.js /out/admin/dist/sankhya/login.js
 
-# Runtime base: distroless (no shell, no package manager), numeric non-root user so the platform
+# Runtime base: distroless debian13 (debian12 failed the HIGH/CRITICAL scan: libc6, libssl3; no shell, no package manager), numeric non-root user so the platform
 # can verify runAsNonRoot. Application files stay root-owned: the process cannot rewrite its code.
-FROM gcr.io/distroless/nodejs22-debian12:nonroot@sha256:13593b7570658e8477de39e2f4a1dd25db2f836d68a0ba771251572d23bb4f8e AS runtime
+FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:985b7a195968208e02e7af9713e0941b395b71a0cc861f218991076a73a28533 AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 COPY docker/healthcheck.cjs /app/healthcheck.cjs

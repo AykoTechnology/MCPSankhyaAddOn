@@ -24,13 +24,30 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
+      # actions/checkout runs `git init` with the default object format and cannot fetch from this repository,
+      # which uses SHA-256 object ids (it fails with "couldn't find remote ref"). Same result, no credential kept:
+      # the token travels in the environment of one command, never in argv or in .git/config.
+      - name: Check out (SHA-256 repository)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init --quiet --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
+          AUTH="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$AUTH"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH" \
+            git -c protocol.version=2 fetch --no-tags --prune --depth=1 origin "+${GITHUB_SHA}:refs/remotes/origin/checkout"
+          git checkout --quiet --detach refs/remotes/origin/checkout
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci --ignore-scripts
       # helm is needed so test/unit/helm.test.ts renders the chart instead of skipping those tests.
+      # Pinned: the schema error text and the hook behaviour differ between Helm 3 and 4. 3.16.4 is the version
+      # the chart was exercised with; 4.3.3 also renders it (checked in CI), but upgrading is a deliberate change.
       - uses: azure/setup-helm@v4
+        with: { version: v3.16.4 }
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format
@@ -58,8 +75,22 @@ jobs:
       mcp: ${{ steps.digest.outputs.mcp }}
       admin: ${{ steps.digest.outputs.admin }}
     steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
+      # actions/checkout runs `git init` with the default object format and cannot fetch from this repository,
+      # which uses SHA-256 object ids (it fails with "couldn't find remote ref"). Same result, no credential kept:
+      # the token travels in the environment of one command, never in argv or in .git/config.
+      - name: Check out (SHA-256 repository)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init --quiet --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
+          AUTH="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$AUTH"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH" \
+            git -c protocol.version=2 fetch --no-tags --prune --depth=1 origin "+${GITHUB_SHA}:refs/remotes/origin/checkout"
+          git checkout --quiet --detach refs/remotes/origin/checkout
       - uses: docker/setup-buildx-action@v3
       - id: name
         # GHCR names are lowercase; the repository name is not.
@@ -78,7 +109,7 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=${{ matrix.target }}
       - name: Scan the image (fails on fixed HIGH/CRITICAL findings)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0: pinned by commit; v0.28.0 pulls a setup-trivy tag that no longer exists
         with:
           image-ref: scan/${{ matrix.target }}:${{ github.sha }}
           severity: HIGH,CRITICAL
@@ -155,8 +186,22 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
+      # actions/checkout runs `git init` with the default object format and cannot fetch from this repository,
+      # which uses SHA-256 object ids (it fails with "couldn't find remote ref"). Same result, no credential kept:
+      # the token travels in the environment of one command, never in argv or in .git/config.
+      - name: Check out (SHA-256 repository)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init --quiet --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}"
+          AUTH="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$AUTH"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH" \
+            git -c protocol.version=2 fetch --no-tags --prune --depth=1 origin "+${GITHUB_SHA}:refs/remotes/origin/checkout"
+          git checkout --quiet --detach refs/remotes/origin/checkout
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Write the digests into the kustomizations

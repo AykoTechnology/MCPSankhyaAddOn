@@ -334,8 +334,18 @@ describe.runIf(helmAvailable())("Helm chart (rendered with helm template)", () =
       {},
       /looks like a secret/,
     ],
-    ["unknown value key", ["--set", "mcp.typo=1"], {}, /Additional property typo/],
-    ["zero replicas", ["--set", "mcp.replicas=0"], {}, /greater than or equal to 1/],
+    [
+      "unknown value key",
+      ["--set", "mcp.typo=1"],
+      {},
+      /(Additional property typo is not allowed|additional properties 'typo' not allowed)/,
+    ],
+    [
+      "zero replicas",
+      ["--set", "mcp.replicas=0"],
+      {},
+      /(greater than or equal to 1|minimum: got 0, want 1)/,
+    ],
   ] as const)("refuses to render: %s", (_n, extra, opts, re) => {
     expect(renderError([...extra], { ...opts })).toMatch(re);
   });

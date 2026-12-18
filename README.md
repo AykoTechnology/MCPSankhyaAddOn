@@ -80,6 +80,7 @@ Teste manual com o MCP Inspector: `npx @modelcontextprotocol/inspector` e aponte
 | [13 – Fase 2: status](docs/blueprint/13-fase-2-status.md) | Imagens, Kubernetes, pipeline, Secrets, alertas, papéis de banco |
 | [14 – Chart Helm + ARC](docs/blueprint/14-plano-helm-arc.md) | Plano e implementação do chart Helm (`deploy/helm/`) e do deploy por ARC (`deploy/arc/`): divergências, impactos, pendências (nunca aplicado num cluster) |
 | [15 – Checklist de go-live](docs/blueprint/15-checklist-go-live.md) | O que falta para ligar em produção: bloqueadores, pré-requisitos externos, teste em laboratório, segurança, operação e ordem sugerida |
+| [16 – Plano de backup do PostgreSQL](docs/blueprint/16-plano-backup-postgresql.md) | O que proteger, RPO/RTO, opções avaliadas, desenho (dump cifrado e imutável), restauração, entregas e decisões em aberto |
 | [Runbooks](docs/runbooks/README.md) | Operação: ERP fora, credenciais, revogação, kill switch, LGPD, add-on, deploy |
 | [Cenário E2E e evidências](docs/testing/e2e-scenario.md) | Teste contra o Sankhya real (Dev/Quality), imagem e coleta de evidências |
 | [Roteiro em produção](docs/testing/production-run.md) | Validação do contrato contra o ERP de produção, sem gravar dado de negócio |
