@@ -40,6 +40,7 @@ export const serviceGet: ToolDefinition<typeof input, typeof item> = {
     active: toFlag(r["ATIVO"]),
   }),
   sources: ["CODPROD", "DESCRPROD", "REFFORN", "ATIVO"],
+  cacheTtlMs: 600_000,
   maxRecords: 5,
   summarize: (n) => (n === 0 ? "No service found." : `${String(n)} service(s) found.`),
 };

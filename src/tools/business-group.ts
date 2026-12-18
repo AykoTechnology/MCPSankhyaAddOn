@@ -31,6 +31,7 @@ export const businessGroupGet: ToolDefinition<typeof input, typeof item> = {
     name: cleanText(r["NOMEGRUPOEMPRESARIAL"], 120),
   }),
   sources: ["CODGRUPOEMPRESARIAL", "NOMEGRUPOEMPRESARIAL"],
+  cacheTtlMs: 600_000,
   maxRecords: 10,
   summarize: (n) => (n === 0 ? "No business group found." : `${String(n)} group(s) found.`),
 };

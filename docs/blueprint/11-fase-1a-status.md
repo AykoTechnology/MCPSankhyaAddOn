@@ -48,9 +48,24 @@ Datas chegam como `2019-06-01T00:00:00` e são repassadas como texto.
 O telefone do contato não é devolvido pelo add-on no Quality (a coluna `TELEFONE` não vem), então
 o filtro `phone` depende de o add-on casar por outro campo: validar com um número real.
 
+## Fatia 3 — proteções de uso
+- **Rate limit por usuário** (balde de fichas, 60/min por padrão, burst de 1 min), **limite diário**
+  (5000) e **concorrência por usuário** (4). Excesso → `RATE_LIMITED` com "Retry in N seconds"
+  e a chamada nem chega ao ERP. Chaves são ids de usuário, nunca tokens.
+- **Cache** com *single-flight*, TTL por tool (parceiro 120 s, contato 60 s, produto/serviço/grupo
+  600 s, contrato/oportunidade 60 s, vendedor 300 s), até 1000 entradas, falhas nunca entram.
+  Guarda a projeção **antes** do perfil do usuário; restrição e máscara rodam de novo a cada
+  resposta, então um perfil estreito nunca vê campos de um mais amplo (teste de isolamento).
+  O limite de taxa conta também os acertos de cache.
+- **Circuit breaker** no cliente Sankhya (5 falhas seguidas → aberto por 30 s → meia-abertura).
+  Só falhas de infraestrutura contam; `400/403/422` do add-on não abrem o circuito. Aberto →
+  `ERP_UNAVAILABLE` imediato.
+- Tudo configurável por env (`config/.env.example`). Limites em memória: com N réplicas o limite
+  efetivo é N vezes maior; um armazenamento compartilhado fica para depois.
+- 114 testes passam. O runner E2E sobe com limites altos e cache desligado para medir o ERP real.
+
 ## Ainda na Fase 1A
-Sincronização Entra (Graph) atrás de uma interface, guardas (rate limit, bulkhead por usuário,
-cache com single-flight, circuit breaker), as tools da Onda 1, OpenTelemetry, recurso
+Sincronização Entra (Graph) atrás de uma interface, as tools da Onda 1, OpenTelemetry, recurso
 `sankhya://glossary`, prompt `customer_360`, runbooks e conjunto inicial de avaliações.
 
 ## Fase 1B

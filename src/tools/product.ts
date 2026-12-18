@@ -42,6 +42,7 @@ export const productGet: ToolDefinition<typeof input, typeof item> = {
     active: toFlag(r["ATIVO"]),
   }),
   sources: ["CODPROD", "DESCRPROD", "REFERENCIA", "ATIVO"],
+  cacheTtlMs: 600_000,
   maxRecords: 5,
   summarize: (n) => (n === 0 ? "No product found." : `${n} product(s) found.`),
 };

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Grants } from "../../src/policy/grants.js";
 import type { SankhyaClient } from "../../src/sankhya/client.js";
 import { createMcpServer } from "../../src/server.js";
+import { testGuards } from "../helpers.js";
 import { Auditor } from "../../src/telemetry/audit.js";
 import { createLogger } from "../../src/telemetry/logger.js";
 import { TOOLS, fullGrants } from "../../src/tools/catalog.js";
@@ -15,6 +16,7 @@ async function connect(rows: Record<string, unknown>[], grants: Grants = fullGra
     client: { get } as unknown as SankhyaClient,
     auditor: new Auditor(createLogger("silent"), "0123456789abcdef0123456789abcdef"),
     actor: () => "test",
+    ...testGuards(),
   };
   const server = createMcpServer(deps, grants);
   const [a, b] = InMemoryTransport.createLinkedPair();

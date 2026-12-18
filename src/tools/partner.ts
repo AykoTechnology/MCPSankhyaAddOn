@@ -86,6 +86,7 @@ export const partnerGet: ToolDefinition<typeof input, typeof item> = {
     "contacts.EMAIL",
     "contacts.ATIVO",
   ],
+  cacheTtlMs: 120_000,
   maxRecords: 3,
   summarize: (n) => (n === 0 ? "No partner found." : `${String(n)} partner(s) found.`),
 };

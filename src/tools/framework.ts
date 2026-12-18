@@ -5,6 +5,8 @@ import { stripBlocked } from "../data/sanitize.js";
 import { ToolError } from "../sankhya/errors.js";
 import type { SankhyaClient } from "../sankhya/client.js";
 import { type ServiceKey, resolveService } from "../sankhya/services.js";
+import { type ResultCache, cacheKey } from "../guards/cache.js";
+import type { UsageLimiter } from "../guards/limits.js";
 import type { Auditor } from "../telemetry/audit.js";
 import { type Grant, applyMask } from "../policy/grants.js";
 
@@ -13,6 +15,8 @@ export const MAX_RESPONSE_BYTES = 25_600;
 export interface ToolDeps {
   client: SankhyaClient;
   auditor: Auditor;
+  limits: UsageLimiter;
+  cache: ResultCache;
   /** Id of the authenticated user (never the token). */
   actor: () => string;
 }
@@ -39,6 +43,8 @@ export interface ToolDefinition<Shape extends z.ZodRawShape, Item extends z.ZodR
    */
   sources: readonly string[];
   maxRecords: number;
+  /** How long a projected result may be reused (0 = never). */
+  cacheTtlMs: number;
   summarize: (count: number) => string;
 }
 
@@ -145,12 +151,22 @@ export function registerTool<S extends z.ZodRawShape, I extends z.ZodRawShape>(
       try {
         checkFilters(rawInput, def.filters);
         const request = def.toRequest(rawInput as z.infer<z.ZodObject<S>>);
-        const rows = await deps.client.get(def.service, request);
+        const actor = deps.actor();
+        // Rate and daily budget are charged on every call, cache hit or not.
+        deps.limits.admit(actor);
 
-        // Defence in depth: drop credentials/restricted keys before projecting anything.
-        const projected = (stripBlocked(rows) as Record<string, unknown>[]).map((r) =>
-          restrict(def.project(r, rawInput as z.infer<z.ZodObject<S>>), grant),
+        // What is cached is the projection BEFORE the user's grant/masks (see ResultCache), so
+        // one entry serves every profile and restriction runs again on each response.
+        const full = await deps.cache.getOrLoad(cacheKey(def.name, rawInput), def.cacheTtlMs, () =>
+          deps.limits.withSlot(actor, async () => {
+            const rows = await deps.client.get(def.service, request);
+            // Defence in depth: drop credentials/restricted keys before projecting anything.
+            return (stripBlocked(rows) as Record<string, unknown>[]).map((r) =>
+              def.project(r, rawInput as z.infer<z.ZodObject<S>>),
+            );
+          }),
         );
+        const projected = full.map((item) => restrict(item, grant));
         const total = projected.length;
         let items = projected.slice(0, maxRecords);
         truncated = items.length < total;

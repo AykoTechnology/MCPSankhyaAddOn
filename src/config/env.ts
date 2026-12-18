@@ -23,6 +23,13 @@ const schema = z.object({
   SANKHYA_ADDON_PATH: z.string().startsWith("/").default("/aykoconnect/service.sbr"),
   SANKHYA_CONNECT_TIMEOUT_MS: z.coerce.number().int().positive().default(2000),
   SANKHYA_TIMEOUT_MS: z.coerce.number().int().positive().default(8000),
+  // Usage protections (per user, in memory).
+  MCP_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(60),
+  MCP_MAX_CONCURRENT_PER_USER: z.coerce.number().int().positive().default(4),
+  MCP_DAILY_CALL_LIMIT: z.coerce.number().int().positive().default(5000),
+  MCP_CACHE_MAX_ENTRIES: z.coerce.number().int().min(0).default(1000),
+  SANKHYA_BREAKER_FAILURES: z.coerce.number().int().positive().default(5),
+  SANKHYA_BREAKER_RESET_MS: z.coerce.number().int().positive().default(30_000),
   SANKHYA_MAX_CONCURRENCY: z.coerce.number().int().positive().default(8),
   SANKHYA_SESSION_MAX_AGE_MS: z.coerce
     .number()
@@ -46,7 +53,15 @@ export interface AppConfig {
   devToken: string | undefined;
   port: number;
   logLevel: "fatal" | "error" | "warn" | "info" | "debug" | "trace";
+  limits: {
+    perMinute: number;
+    maxConcurrent: number;
+    dailyCalls: number;
+    cacheMaxEntries: number;
+  };
   sankhya: {
+    breakerFailures: number;
+    breakerResetMs: number;
     baseUrl: URL;
     loginPath: string;
     addonPath: string;
@@ -95,7 +110,15 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     devToken: e.MCP_DEV_TOKEN,
     port: e.MCP_PORT,
     logLevel: e.LOG_LEVEL,
+    limits: {
+      perMinute: e.MCP_RATE_LIMIT_PER_MINUTE,
+      maxConcurrent: e.MCP_MAX_CONCURRENT_PER_USER,
+      dailyCalls: e.MCP_DAILY_CALL_LIMIT,
+      cacheMaxEntries: e.MCP_CACHE_MAX_ENTRIES,
+    },
     sankhya: {
+      breakerFailures: e.SANKHYA_BREAKER_FAILURES,
+      breakerResetMs: e.SANKHYA_BREAKER_RESET_MS,
       baseUrl,
       loginPath: e.SANKHYA_LOGIN_PATH,
       addonPath: e.SANKHYA_ADDON_PATH,

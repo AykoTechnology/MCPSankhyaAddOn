@@ -22,7 +22,22 @@ import { migrate } from "../src/db/migrate.js";
 import type { SankhyaClient } from "../src/sankhya/client.js";
 import { Auditor } from "../src/telemetry/audit.js";
 import { createLogger } from "../src/telemetry/logger.js";
+import { ResultCache } from "../src/guards/cache.js";
+import { UsageLimiter } from "../src/guards/limits.js";
 import { toolCatalog } from "../src/tools/catalog.js";
+
+/** Generous limits so unrelated tests never trip them. */
+export function testGuards(overrides: Partial<ConstructorParameters<typeof UsageLimiter>[0]> = {}) {
+  return {
+    limits: new UsageLimiter({
+      perMinute: 10_000,
+      maxConcurrent: 100,
+      dailyCalls: 1_000_000,
+      ...overrides,
+    }),
+    cache: new ResultCache({ maxEntries: 100 }),
+  };
+}
 
 export const PRODUCT_ROW = { CODPROD: 5, DESCRPROD: "Thing", REFERENCIA: "T-1", ATIVO: "S" };
 
@@ -49,6 +64,7 @@ export async function makeAuthApp(
     deps: {
       client: { get } as unknown as SankhyaClient,
       auditor: new Auditor(logger, "0123456789abcdef0123456789abcdef"),
+      ...testGuards(),
     },
   } as unknown as App;
 

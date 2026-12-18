@@ -129,6 +129,7 @@ export const contractGet: ToolDefinition<typeof input, typeof item> = {
     "prices.REFERENCIA",
     "prices.VALOR",
   ],
+  cacheTtlMs: 60_000,
   maxRecords: 1,
   summarize: (n) => (n === 0 ? "No contract found." : `${String(n)} contract found.`),
 };

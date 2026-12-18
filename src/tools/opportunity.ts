@@ -76,6 +76,7 @@ export const opportunityGet: ToolDefinition<typeof input, typeof item> = {
     "items.VLR_TOTAL",
     "items.VLR_DESCONTO",
   ],
+  cacheTtlMs: 60_000,
   maxRecords: 1,
   summarize: (n) => (n === 0 ? "No opportunity found." : `${String(n)} opportunity found.`),
 };

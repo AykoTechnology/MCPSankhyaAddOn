@@ -60,6 +60,7 @@ export const contactGet: ToolDefinition<typeof input, typeof item> = {
     personType: cleanText(r["TIPPESSOA"], 1),
   }),
   sources: ["CODPARC", "CODCONTATO", "NOMECONTATO", "EMAIL", "ATIVO", "TIPPESSOA"],
+  cacheTtlMs: 60_000,
   maxRecords: 10,
   summarize: (n) => (n === 0 ? "No contact found." : `${String(n)} contact(s) found.`),
 };

@@ -3,6 +3,8 @@ import { seedDev } from "./admin/dev-seed.js";
 import { AdminService } from "./admin/service.js";
 import { AuthService } from "./auth/auth-service.js";
 import { type AppConfig, loadConfig } from "./config/env.js";
+import { ResultCache } from "./guards/cache.js";
+import { UsageLimiter } from "./guards/limits.js";
 import { type Db, openEmbedded, openPostgres } from "./db/db.js";
 import { migrate } from "./db/migrate.js";
 import { SankhyaClient } from "./sankhya/client.js";
@@ -50,7 +52,16 @@ export async function createApp(config: AppConfig = loadConfig()): Promise<App> 
   return {
     config,
     logger,
-    deps: { client, auditor },
+    deps: {
+      client,
+      auditor,
+      limits: new UsageLimiter({
+        perMinute: config.limits.perMinute,
+        maxConcurrent: config.limits.maxConcurrent,
+        dailyCalls: config.limits.dailyCalls,
+      }),
+      cache: new ResultCache({ maxEntries: config.limits.cacheMaxEntries }),
+    },
     db,
     auth,
     admin,

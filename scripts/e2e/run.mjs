@@ -119,6 +119,11 @@ const runtimeEnv = {
   MCP_HOST: mode === "docker" ? "0.0.0.0" : "127.0.0.1",
   // Phase 1: /mcp needs a bearer token. This one is random per run, dev-only, and never stored.
   MCP_DEV_TOKEN: devToken,
+  // The runner is one user firing many calls: lift the per-user limits and disable the cache so
+  // latency/consistency cases measure the real ERP round trip, not a cache hit.
+  MCP_RATE_LIMIT_PER_MINUTE: "6000",
+  MCP_MAX_CONCURRENT_PER_USER: "32",
+  MCP_CACHE_MAX_ENTRIES: "0",
   MCP_PORT: mode === "docker" ? "8080" : String(hostPort),
   LOG_LEVEL: "info",
   SANKHYA_BASE_URL: serverBase.origin,

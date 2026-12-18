@@ -40,6 +40,7 @@ export const sellerGet: ToolDefinition<typeof input, typeof item> = {
     codGer: toInt(r["CODGER"]),
   }),
   sources: ["CODVEND", "APELIDO", "EMAIL", "ATIVO", "TIPVEND", "CODPARC", "CODEMP", "CODGER"],
+  cacheTtlMs: 300_000,
   maxRecords: 3,
   summarize: (n) => (n === 0 ? "No seller found." : `${String(n)} seller(s) found.`),
 };
