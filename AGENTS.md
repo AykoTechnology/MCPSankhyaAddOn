@@ -50,5 +50,5 @@ or `sankhya/login.ts`. The Entra directory sync lives in the UI process (`src/ad
 graph, so change both together. Never put a secret in `ENV`/`ARG`; keep the base images pinned by digest,
 the user numeric and non-root, and application files root-owned. Outside dev the data plane does not run
 migrations (`MCP_AUTO_MIGRATE=false`): they are a separate step with the `admin` image. Changes here need
-`test/security/process-separation.test.ts` and `test/unit/container.test.ts` updated.
+`test/security/process-separation.test.ts` and `test/unit/container.test.ts` updated. `deploy/k8s/**` (internal cluster, no public exposure, no Secret objects in Git, UI with no route to the ERP) needs `test/unit/k8s.test.ts` updated.
 

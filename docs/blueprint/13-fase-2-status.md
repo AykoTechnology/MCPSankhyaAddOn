@@ -36,8 +36,8 @@ Branch `claude/phase-2-deploy`. Decisão: ADR-0009.
 - **Não verificado:** a UI contra PostgreSQL real (os testes usam PGlite) e o login real no Entra.
 
 ## Próximas fatias
-1. Infraestrutura como código (plataforma a decidir): rede privada até o Sankhya, Key Vault com
-   identidade gerenciada, PostgreSQL com acesso privado e uma conta de banco por processo.
+1. Infraestrutura como código restante: PostgreSQL com acesso privado, uma conta de banco por processo
+   (DDL só no Job de migração) e a integração do cofre que cria os Secrets (External Secrets ou CSI).
 2. Pipeline: varredura de dependências e de imagem, SBOM, assinatura e promoção por ambiente.
 3. Observabilidade: coletor OTLP, alertas e destino da auditoria que só aceita acréscimo.
 4. Decidir se os metadados das tools saem do código que as executa (ADR-0009, Consequências).
@@ -49,3 +49,16 @@ nem importa `src/entra/**`. A plataforma decidida é Kubernetes interno, sem exp
 ## Depende de fora
 - Cluster Kubernetes interno (assinatura e rede); caminho de rede até o Sankhya
   (`10.2.18.86`); cobrança do GitHub Actions ou um agente do Azure Pipelines.
+
+## Manifests do Kubernetes (feito, não aplicado em cluster)
+`deploy/k8s/` (kustomize): namespace com Pod Security `restricted`, `mcp` e `admin` com 2 réplicas,
+Services só `ClusterIP`, PodDisruptionBudgets, `NetworkPolicy` com *default deny* e Job de migração
+por release (`migrate/`). A UI não tem rota até o ERP; o `/mcp` não alcança Graph nem OIDC. Os
+segredos vêm de três Secrets criados pelo cofre, nunca do Git.
+- **Verificado:** `test/unit/k8s.test.ts` (15 testes) cobre estrutura, endurecimento, ausência de
+  exposição pública, separação de segredos, digests e as regras de rede; oito mutações (LoadBalancer,
+  raiz gravável, UI com rota ao ERP, saída aberta, segredo trocado, migração automática, PSA
+  `baseline`, digest inválido) foram pegas.
+- **Não verificado:** nenhum `kubectl apply` ou `kustomize build` (não há cluster nem as ferramentas aqui);
+  os valores `REPLACE-*` e os CIDRs vêm do ambiente de vocês; `NetworkPolicy` filtra por IP, então o
+  caminho até `graph.microsoft.com` exige proxy de saída ou política por nome (Cilium/Calico).
