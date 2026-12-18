@@ -303,6 +303,8 @@ async function waitReady(timeoutMs = 90_000) {
 }
 
 // ---------- direct baseline against the add-on (read-only; test tooling only) ----------
+let loginRefusedReason; // once refused, never retry: repeated bad logins can lock the user
+
 /** Why the ERP refused a login: its status and (decoded) message. Never includes request data. */
 function loginReason(login) {
   const raw = login.json?.statusMessage ?? login.json?.mensagem ?? "";
@@ -343,6 +345,8 @@ async function sankhyaCall(path, serviceName, session, headers, body) {
 }
 
 async function baseline() {
+  if (loginRefusedReason)
+    throw new Error(`login already refused (${loginRefusedReason}); not retrying`);
   const login = await sankhyaCall(
     "/mge/service.sbr",
     "MobileLoginSP.login",
@@ -353,7 +357,8 @@ async function baseline() {
     },
   );
   const session = login.json?.responseBody?.jsessionid?.$;
-  if (!session) throw new Error(`baseline login failed (${loginReason(login)})`);
+  if (!session) loginRefusedReason = loginReason(login);
+  throw new Error(`baseline login failed (${loginRefusedReason})`);
   const list = await sankhyaCall(
     "/aykoconnect/service.sbr",
     "AykoProductRegistrationSP.Get",
@@ -403,6 +408,8 @@ async function baseline() {
 
 /** Direct add-on Get for any service (login, one call, logout). Returns the raw rows. */
 async function directGetRows(serviceName, request) {
+  if (loginRefusedReason)
+    throw new Error(`login already refused (${loginRefusedReason}); not retrying`);
   const login = await sankhyaCall(
     "/mge/service.sbr",
     "MobileLoginSP.login",
@@ -411,7 +418,8 @@ async function directGetRows(serviceName, request) {
     { requestBody: { NOMUSU: { $: env.SANKHYA_USER }, INTERNO: { $: env.SANKHYA_PASSWORD } } },
   );
   const session = login.json?.responseBody?.jsessionid?.$;
-  if (!session) throw new Error(`direct login failed (${loginReason(login)})`);
+  if (!session) loginRefusedReason = loginReason(login);
+  throw new Error(`direct login failed (${loginRefusedReason})`);
   try {
     const r = await sankhyaCall(
       "/aykoconnect/service.sbr",
@@ -511,6 +519,8 @@ const WAVE1 = [
 ];
 
 async function directProducts(codes) {
+  if (loginRefusedReason)
+    throw new Error(`login already refused (${loginRefusedReason}); not retrying`);
   const login = await sankhyaCall(
     "/mge/service.sbr",
     "MobileLoginSP.login",
@@ -519,7 +529,10 @@ async function directProducts(codes) {
     { requestBody: { NOMUSU: { $: env.SANKHYA_USER }, INTERNO: { $: env.SANKHYA_PASSWORD } } },
   );
   const session = login.json?.responseBody?.jsessionid?.$;
-  if (!session) throw new Error(`direct login failed (${loginReason(login)})`);
+  if (!session) {
+    loginRefusedReason = loginReason(login);
+    throw new Error(`direct login failed (${loginRefusedReason})`);
+  }
   const out = [];
   try {
     for (const code of codes) {
