@@ -17,12 +17,14 @@ RUN npm run build \
  && find dist -name '*.map' -delete
 
 # One tree per image, so each ships only the code its process runs. The data plane has no UI and no
-# CLI; the UI has no MCP transport and no Sankhya login. A test keeps these lists in step with the
-# import graph (test/security/process-separation.test.ts).
+# CLI and no directory sync (that lives in the UI); the UI has no MCP transport, no Sankhya login and
+# no data-plane configuration. A test keeps these lists in step with the import graph
+# (test/security/process-separation.test.ts).
 RUN mkdir -p /out/mcp /out/admin \
  && cp -r package.json node_modules dist /out/mcp/ \
  && cp -r package.json node_modules dist /out/admin/ \
- && rm -rf /out/mcp/dist/admin/ui /out/mcp/dist/cli \
+ && rm -rf /out/mcp/dist/admin/ui /out/mcp/dist/cli /out/mcp/dist/entra \
+ && rm -rf /out/admin/dist/config \
  && rm -f /out/admin/dist/http.js /out/admin/dist/stdio.js /out/admin/dist/app.js \
           /out/admin/dist/server.js /out/admin/dist/sankhya/login.js
 

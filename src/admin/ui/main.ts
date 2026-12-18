@@ -7,6 +7,7 @@ import { type AdminUiConfig, loadAdminUiConfig } from "./config.js";
 import { OidcClient } from "./oidc.js";
 import { createAdminUiServer } from "./server.js";
 import { AdminSessions } from "./sessions.js";
+import { buildDirectorySync } from "./sync.js";
 
 /**
  * Management UI process (ADR-0008): separate from /mcp, no Sankhya credentials, only the database
@@ -26,21 +27,33 @@ export async function startAdminUi(config: AdminUiConfig = loadAdminUiConfig()) 
       `Database is missing migrations (${missing.join(", ")}). Run: node dist/cli/admin.js migrate`,
     );
   }
+  const admin = new AdminService(db, toolCatalog(), undefined, adminCatalogOptions());
+  const directory = buildDirectorySync(config, db, admin, logger);
   const server = createAdminUiServer({
     config,
-    admin: new AdminService(db, toolCatalog(), undefined, adminCatalogOptions()),
+    admin,
     oidc: new OidcClient(config.oidc),
     sessions: new AdminSessions(db, config.session),
     logger,
   });
   await new Promise<void>((resolve) => server.listen(config.port, config.host, resolve));
   logger.info({ host: config.host, port: config.port }, "admin UI ready");
+  if (directory && config.entra) {
+    directory.sync.start(config.entra.intervalMs);
+    logger.info({ everyMs: config.entra.intervalMs }, "directory sync enabled");
+  }
   const stop = (): void => {
-    server.close(() => void db.close().finally(() => process.exit(0)));
+    directory?.sync.stop();
+    server.close(
+      () =>
+        void (directory?.close() ?? Promise.resolve())
+          .then(() => db.close())
+          .finally(() => process.exit(0)),
+    );
   };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
-  return { server, db };
+  return { server, db, sync: directory?.sync };
 }
 
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("main.ts")) {

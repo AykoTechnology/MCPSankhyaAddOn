@@ -143,6 +143,18 @@ create unique index profile_change_requests_one_pending
 create index profile_change_requests_status_idx on profile_change_requests (status, requested_at);
 `,
   },
+  {
+    id: "006_sync_leases",
+    sql: `
+-- One replica at a time runs the directory sync (the UI may have several). The lease expires on its
+-- own, so a replica that dies mid-run does not block the next one for long.
+create table sync_leases (
+  name       text primary key,
+  holder     text not null,
+  expires_at timestamptz not null
+);
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<string[]> {

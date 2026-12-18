@@ -73,4 +73,38 @@ describe("admin UI configuration", () => {
       expect(String(e)).toContain("ADMIN_OIDC_CLIENT_SECRET");
     }
   });
+
+  it("carries the directory sync settings, all four together or none", () => {
+    expect(loadAdminUiConfig(base).entra).toBeUndefined();
+    const on = loadAdminUiConfig({
+      ...base,
+      ENTRA_TENANT_ID: GUID,
+      ENTRA_CLIENT_ID: GUID,
+      ENTRA_CLIENT_SECRET: "placeholder-secret",
+      ENTRA_GROUP_IDS: `${GUID}, 22222222-2222-2222-2222-222222222222`,
+      ENTRA_SYNC_INTERVAL_MIN: "10",
+    });
+    expect(on.entra?.groupIds).toHaveLength(2);
+    expect(on.entra?.intervalMs).toBe(10 * 60_000);
+    expect(on.entra?.maxDisablePercent).toBe(50);
+    expect(() => loadAdminUiConfig({ ...base, ENTRA_TENANT_ID: GUID })).toThrow(/together/);
+    expect(() =>
+      loadAdminUiConfig({
+        ...base,
+        ENTRA_TENANT_ID: GUID,
+        ENTRA_CLIENT_ID: GUID,
+        ENTRA_CLIENT_SECRET: "placeholder-secret",
+        ENTRA_GROUP_IDS: "not-a-guid",
+      }),
+    ).toThrow(/GUIDs/);
+  });
+
+  it("does not echo the directory secret when its settings are invalid", () => {
+    try {
+      loadAdminUiConfig({ ...base, ENTRA_CLIENT_SECRET: "short" });
+      expect.unreachable();
+    } catch (error) {
+      expect((error as Error).message).not.toContain("short");
+    }
+  });
 });

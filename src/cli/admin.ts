@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { AdminError, AdminService, type ProfileToolInput } from "../admin/service.js";
 import { Agent } from "undici";
-import { loadEntraConfig } from "../config/env.js";
+import { loadEntraConfig } from "../entra/config.js";
 import { DirectoryError, GraphDirectory } from "../entra/directory.js";
 import { EntraSync, SyncGuardError } from "../entra/sync.js";
 import { openPostgres } from "../db/db.js";

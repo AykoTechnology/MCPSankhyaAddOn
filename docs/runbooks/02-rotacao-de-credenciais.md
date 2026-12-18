@@ -24,6 +24,10 @@ registra (há testes que garantem).
 Trate também como incidente ([runbook 5](05-incidente-lgpd.md)): revogue primeiro (passo 6 antes do 3),
 aceite a indisponibilidade curta e revise o `audit_log` e os acessos ao ERP no período.
 
+## Segredo do Entra (`ENTRA_CLIENT_SECRET`)
+Pertence ao processo da UI (imagem `admin`), não ao `/mcp`. Crie o novo segredo no registro do app,
+grave-o no cofre, reinicie a UI e confira `entra-sync --dry-run`; só então apague o antigo.
+
 ## Segredo de auditoria
 `AUDIT_HMAC_KEY` não se rotaciona de forma casual: trocá-la torna os hashes de filtro antigos
 incomparáveis com os novos. Se precisar trocar, guarde a chave antiga junto com o período em que

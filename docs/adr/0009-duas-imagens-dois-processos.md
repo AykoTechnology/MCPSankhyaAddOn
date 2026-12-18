@@ -15,7 +15,7 @@ navegador. Quem compromete um não deveria herdar o outro.
   `dist/cli`; a imagem `admin` não tem `http`, `stdio`, `app`, `server` nem `sankhya/login`. Um teste
   (`test/security/process-separation.test.ts`) calcula o grafo de imports de cada entrada e exige
   que a lista de remoção do `Dockerfile` seja exatamente a que o grafo permite.
-- **Segredos separados:** só o `mcp` lê `SANKHYA_*`, `AYKO_API_KEY` e `ENTRA_*`; só a UI lê
+- **Segredos separados:** só o `mcp` lê `SANKHYA_*` e `AYKO_API_KEY`; só a UI lê `ENTRA_*` (sincronização do diretório) e
   `ADMIN_OIDC_*`. Um teste garante que cada configuração ignora as variáveis do outro processo.
 - **Migrações são um passo à parte.** A CLI está na imagem `admin` (`node dist/cli/admin.js migrate`).
   Fora de `dev`, o `/mcp` **não** altera o esquema: confere (`pendingMigrations`) e se recusa a subir
@@ -35,8 +35,13 @@ navegador. Quem compromete um não deveria herdar o outro.
 - A UI continua carregando o *código* do catálogo de tools, e por ele o cliente do Sankhya, porque o
   editor precisa dos metadados das tools. Ela não recebe credencial nem rota até o ERP. Separar os
   metadados das tools do código que as executa tiraria isso da imagem; fica como melhoria.
-- A sincronização com o Entra ainda roda dentro do `/mcp`, então o plano de dados guarda o segredo do
-  Graph. Mudá-la para o processo da UI deixaria o `/mcp` sem permissão de gravar usuários; fica como
-  decisão a tomar.
+- **A sincronização com o Entra roda no processo da UI** (`src/admin/ui/sync.ts`), não no `/mcp`. O
+  plano de dados não guarda o segredo do Graph nem a permissão de gravar usuários, e não importa
+  `src/entra/**`. Com várias réplicas da UI, um *lease* no banco (`sync_leases`, migração 006, TTL de
+  10 min) deixa só uma réplica sincronizar por vez. Revogações chegam ao `/mcp` em até ~15 s (cache de
+  tokens). A UI precisa de saída para `graph.microsoft.com` e `login.microsoftonline.com`.
+- **Plataforma:** Kubernetes interno, sem exposição pública, só rede interna com acesso ao serviço do
+  Sankhya. Metas de `NetworkPolicy`: `mcp` com saída só para ERP, banco e coletor OTLP; `admin` com
+  saída só para banco, Graph e `login.microsoftonline.com`, sem rota até o ERP.
 - Os digests das imagens-base mudam com o tempo: o Renovate (`docker:pinDigests`) propõe as
   atualizações por PR.

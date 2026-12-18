@@ -19,7 +19,8 @@ function reachable(entry: string): Set<string> {
     if (seen.has(file)) continue;
     seen.add(file);
     const source = readFileSync(file, "utf8");
-    for (const m of source.matchAll(
+    const runtime = source.replace(/^\s*(?:import|export)\s+type\b[^;]*;/gm, "");
+    for (const m of runtime.matchAll(
       /(?:import|export)[^"']*?from\s+["'](\.[^"']+)["']|import\s+["'](\.[^"']+)["']|import\(["'](\.[^"']+)["']\)/g,
     )) {
       const target = resolve(dirname(file), (m[1] ?? m[2] ?? m[3] ?? "").replace(/\.js$/, ".ts"));
@@ -47,33 +48,55 @@ function pruned(image: "mcp" | "admin"): string[] {
   return out;
 }
 
+const within = (graph: string[], path: string): string[] =>
+  graph.filter((f) => f === path || f.startsWith(`${path}/`));
+
 describe("process separation: code", () => {
-  it("keeps the data plane free of the UI and the CLI, so the image can drop them", () => {
+  it("keeps the data plane free of the UI, the CLI and the directory sync, so the image can drop them", () => {
     const graph = rel(new Set([...reachable("http.ts"), ...reachable("stdio.ts")]));
-    expect(graph.filter((f) => f.startsWith("admin/ui/") || f.startsWith("cli/"))).toEqual([]);
-    // ...and the Dockerfile really removes exactly those two trees from the mcp image.
-    expect(pruned("mcp").sort()).toEqual(["admin/ui", "cli"]);
+    for (const forbidden of ["admin/ui", "cli", "entra"]) {
+      expect(within(graph, forbidden), forbidden).toEqual([]);
+    }
+    // ...and the Dockerfile really removes exactly those trees from the mcp image.
+    expect(pruned("mcp").sort()).toEqual(["admin/ui", "cli", "entra"]);
   });
 
-  it("keeps the UI free of the MCP transport, the Sankhya login and the Entra sync", () => {
+  it("keeps the UI free of the MCP transport, the Sankhya login and the data-plane configuration", () => {
     const graph = rel(new Set([...reachable("admin/ui/main.ts"), ...reachable("cli/admin.ts")]));
-    for (const forbidden of ["http.ts", "stdio.ts", "app.ts", "server.ts", "sankhya/login.ts"]) {
+    for (const forbidden of [
+      "http.ts",
+      "stdio.ts",
+      "app.ts",
+      "server.ts",
+      "sankhya/login.ts",
+      "config/env.ts",
+    ]) {
       expect(graph, forbidden).not.toContain(forbidden);
     }
-    // the Dockerfile removes only files the UI and the CLI never import
+    // the Dockerfile removes only what the UI and the CLI never load, and everything the graph rules out
     const removed = pruned("admin");
-    expect(removed.length).toBeGreaterThan(0);
-    for (const r of removed) expect(graph, r).not.toContain(r);
     expect(removed.sort()).toEqual(
-      ["app.ts", "http.ts", "sankhya/login.ts", "server.ts", "stdio.ts"].sort(),
+      ["app.ts", "config", "http.ts", "sankhya/login.ts", "server.ts", "stdio.ts"].sort(),
     );
+    for (const r of removed) expect(within(graph, r), r).toEqual([]);
+  });
+
+  it("runs the directory sync in the UI process and never in the data plane", () => {
+    const ui = rel(reachable("admin/ui/main.ts"));
+    expect(ui).toEqual(
+      expect.arrayContaining(["entra/sync.ts", "entra/directory.ts", "entra/config.ts"]),
+    );
+    const dataPlane = readFileSync(resolve(SRC, "config/env.ts"), "utf8");
+    expect(dataPlane).not.toMatch(/ENTRA_|entraShape/);
+    expect(readFileSync(resolve(SRC, "app.ts"), "utf8")).not.toMatch(/EntraSync|GraphDirectory/);
+    expect(readFileSync(resolve(SRC, "http.ts"), "utf8")).not.toMatch(/\.entra\b/);
   });
 
   it("reads each process's secrets only in that process's configuration", () => {
     const mcp = readFileSync(resolve(SRC, "config/env.ts"), "utf8");
     const admin = readFileSync(resolve(SRC, "admin/ui/config.ts"), "utf8");
-    expect(mcp).not.toMatch(/\bADMIN_OIDC_|\bADMIN_OIDS\b|\bADMIN_GROUP_IDS\b/);
-    expect(admin).not.toMatch(/\bSANKHYA_|\bAYKO_API_KEY\b|\bENTRA_CLIENT_SECRET\b/);
+    expect(mcp).not.toMatch(/\bADMIN_OIDC_|\bADMIN_OIDS\b|\bADMIN_GROUP_IDS\b|\bENTRA_/);
+    expect(admin).not.toMatch(/\bSANKHYA_|\bAYKO_API_KEY\b/);
   });
 
   it("ignores the other process's variables even when they are present", () => {
@@ -86,15 +109,20 @@ describe("process separation: code", () => {
       ADMIN_OIDC_CLIENT_SECRET: "ui-only-secret-1234",
       ADMIN_OIDC_TENANT_ID: "22222222-2222-2222-2222-222222222222",
       ADMIN_OIDS: "11111111-1111-1111-1111-111111111111",
+      ENTRA_TENANT_ID: "22222222-2222-2222-2222-222222222222",
+      ENTRA_CLIENT_ID: "33333333-3333-3333-3333-333333333333",
+      ENTRA_CLIENT_SECRET: "graph-only-secret-1234",
+      ENTRA_GROUP_IDS: "44444444-4444-4444-4444-444444444444",
       SANKHYA_BASE_URL: "https://erp.example.test",
       SANKHYA_USER: "svc",
       SANKHYA_PASSWORD: "erp-only-password-1234",
       AYKO_API_KEY: "erp-only-api-key-1234",
     };
-    expect(JSON.stringify(loadAdminUiConfig(env))).not.toMatch(/erp-only/);
-    expect(JSON.stringify(loadConfig({ ...env, AUDIT_HMAC_KEY: "k".repeat(32) }))).not.toMatch(
-      /ui-only-secret/,
-    );
+    const ui = loadAdminUiConfig(env);
+    expect(JSON.stringify(ui)).not.toMatch(/erp-only/);
+    expect(ui.entra?.clientSecret).toBe("graph-only-secret-1234");
+    const mcp = JSON.stringify(loadConfig({ ...env, AUDIT_HMAC_KEY: "k".repeat(32) }));
+    expect(mcp).not.toMatch(/ui-only-secret|graph-only-secret/);
   });
 });
 

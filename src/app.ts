@@ -1,9 +1,6 @@
 import type { Logger } from "pino";
-import { Agent } from "undici";
 import { seedDev } from "./admin/dev-seed.js";
 import { AdminService } from "./admin/service.js";
-import { GraphDirectory } from "./entra/directory.js";
-import { EntraSync } from "./entra/sync.js";
 import { AuthService } from "./auth/auth-service.js";
 import { type AppConfig, loadConfig } from "./config/env.js";
 import { ResultCache } from "./guards/cache.js";
@@ -29,8 +26,6 @@ export interface App {
   db: Db;
   auth: AuthService;
   admin: AdminService;
-  /** Present only when ENTRA_* is configured. */
-  entra: EntraSync | undefined;
   sessions: SessionManager;
   shutdown(): Promise<void>;
 }
@@ -71,29 +66,6 @@ export async function createApp(config: AppConfig = loadConfig()): Promise<App> 
   const auth = new AuthService(db, catalog);
   const admin = new AdminService(db, catalog, () => auth.invalidate(), adminCatalogOptions());
 
-  const entraAgent = config.entra
-    ? new Agent({ connections: 4, connect: { timeout: 5000 } })
-    : undefined;
-  const entra =
-    config.entra && entraAgent
-      ? new EntraSync(
-          db,
-          admin,
-          new GraphDirectory({
-            tenantId: config.entra.tenantId,
-            clientId: config.entra.clientId,
-            clientSecret: config.entra.clientSecret,
-            dispatcher: entraAgent,
-          }),
-          {
-            tenantId: config.entra.tenantId,
-            groupIds: config.entra.groupIds,
-            maxDisablePercent: config.entra.maxDisablePercent,
-          },
-          logger,
-        )
-      : undefined;
-
   const dispatcher = createDispatcher(config);
   const sessions = new SessionManager(
     new SankhyaAuthenticator(config, dispatcher, logger),
@@ -125,11 +97,8 @@ export async function createApp(config: AppConfig = loadConfig()): Promise<App> 
     db,
     auth,
     admin,
-    entra,
     sessions,
     async shutdown() {
-      entra?.stop();
-      await entraAgent?.close();
       await sessions.close();
       await dispatcher.close();
       await db.close();

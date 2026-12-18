@@ -40,9 +40,12 @@ Branch `claude/phase-2-deploy`. Decisão: ADR-0009.
    identidade gerenciada, PostgreSQL com acesso privado e uma conta de banco por processo.
 2. Pipeline: varredura de dependências e de imagem, SBOM, assinatura e promoção por ambiente.
 3. Observabilidade: coletor OTLP, alertas e destino da auditoria que só aceita acréscimo.
-4. Decidir se a sincronização com o Entra passa para o processo da UI e se os metadados das tools
-   saem do código que as executa (ADR-0009, Consequências).
+4. Decidir se os metadados das tools saem do código que as executa (ADR-0009, Consequências).
+
+## Sincronização do Entra na UI (feito)
+Movida para o processo da UI, com *lease* no banco para várias réplicas. O `/mcp` não lê `ENTRA_*`
+nem importa `src/entra/**`. A plataforma decidida é Kubernetes interno, sem exposição pública.
 
 ## Depende de fora
-- Plataforma (Container Apps ou AKS), assinatura e rede; caminho de rede até o Sankhya
+- Cluster Kubernetes interno (assinatura e rede); caminho de rede até o Sankhya
   (`10.2.18.86`); cobrança do GitHub Actions ou um agente do Azure Pipelines.

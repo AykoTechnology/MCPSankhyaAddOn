@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { type EntraConfig, buildEntra, entraShape } from "../../entra/config.js";
 
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
@@ -31,6 +32,7 @@ const schema = z.object({
   ADMIN_SESSION_IDLE_MIN: z.coerce.number().int().min(1).max(240).default(30),
   ADMIN_SESSION_MAX_HOURS: z.coerce.number().int().min(1).max(24).default(8),
   ADMIN_FONTS_DIR: z.string().min(1).optional(),
+  ...entraShape,
 });
 
 export interface AdminUiConfig {
@@ -54,6 +56,8 @@ export interface AdminUiConfig {
   session: { idleMs: number; maxMs: number };
   /** Optional folder with the licensed AYKO webfonts (never committed); absent = Satoshi/Arial fallback. */
   fontsDir: string | undefined;
+  /** Directory sync (ADR-0009: it runs here, not in /mcp). Absent = no sync. */
+  entra: EntraConfig | undefined;
 }
 
 export function loadAdminUiConfig(source: NodeJS.ProcessEnv = process.env): AdminUiConfig {
@@ -97,6 +101,7 @@ export function loadAdminUiConfig(source: NodeJS.ProcessEnv = process.env): Admi
     env: e.MCP_ENV,
     logLevel: e.LOG_LEVEL,
     fontsDir: e.ADMIN_FONTS_DIR,
+    entra: buildEntra(e),
     databaseUrl: e.DATABASE_URL,
     host: e.ADMIN_HOST,
     port: e.ADMIN_PORT,

@@ -145,7 +145,6 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
   const server = createHttpServer(app);
   server.listen(app.config.port, app.config.host, () => {
     app.logger.info({ host: app.config.host, port: app.config.port }, "http transport ready");
-    if (app.entra && app.config.entra) app.entra.start(app.config.entra.intervalMs);
   });
   const stop = (): void => {
     server.close(() => void app.shutdown().finally(() => process.exit(0)));
