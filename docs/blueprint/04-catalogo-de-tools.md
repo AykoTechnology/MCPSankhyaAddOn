@@ -51,8 +51,8 @@ os testes de contrato precisam ser atualizados juntos.
 - **Máscaras** por perfil: `cpf` (só valores de 11 dígitos; CNPJ de empresa não é mascarado),
   `email`, `last4`, `redact`. Colunas de filhos usam `campo.coluna` (ex.: `contacts.email`).
 - **Colunas projetadas** vêm de documentação e logs do add-on (TGFPAR/TGFCTT, `AD_TGVOPP`,
-  campos mínimos do contrato, `AD_GRUPAR`, `SellerFieldRules`), **não de respostas reais**, exceto
-  produto. Cada tool declara `sources` (colunas do ERP que lê); os casos W01–W07 do runner
+  campos mínimos do contrato, `AD_GRUPAR`, `SellerFieldRules`), **e foram confirmadas no Quality em 2026-12-18** (ver 11-fase-1a-status.md); onde a coluna
+  não existia, saiu da projeção. Cada tool declara `sources` (colunas do ERP que lê); os casos W01–W07 do runner
   confirmam, no Quality, que todas existem. Não confirmadas até a primeira execução.
 
 ## Onda 2 — financeiro e integração

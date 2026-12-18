@@ -42,7 +42,7 @@ confirmadas** contra o Quality: rode os casos W01–W07 (ver `prompts/e2e-eviden
 | business group | ok (3 colunas) | — |
 | contract | sem `AD_OPPORIGEM`, `OBSERVACOES`, `prices.AD_PERCDESC` | cabeçalho + `partnerName`, `adjustmentFrequency`; itens com quantidade, valor e meses; ocorrências com descrição |
 | seller | ok (24 colunas) | — |
-| opportunity | **não confirmada**: o código informado (4272) não existe como `idOpp` | rodar de novo com um `--opp` válido |
+| opportunity | com `idOpp` 3056: sem `DATAINICIOCONTRATO`, `DATAFIMCONTRATO`, `ORIGEM`, `CONGELADA`, `DATACANCELAMENTO`, `TIPOOPORTUNIDADE` | removidos; mantidos cabeçalho (21 colunas reais) e itens. O add-on também devolve `contracts` (não projetado) |
 
 Datas chegam como `2019-06-01T00:00:00` e são repassadas como texto.
 O telefone do contato não é devolvido pelo add-on no Quality (a coluna `TELEFONE` não vem), então

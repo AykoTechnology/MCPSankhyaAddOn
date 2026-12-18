@@ -304,7 +304,6 @@ describe("sankhya_opportunity_get", () => {
         OPP_NOME: "Renewal",
         VLR_OPP: "1500.5",
         CODPARC: 1585,
-        CONGELADA: "N",
         items: Array.from({ length: 70 }, (_, i) => ({
           IDOPPI: i + 1,
           CODPROD: 3,
@@ -316,7 +315,7 @@ describe("sankhya_opportunity_get", () => {
     const res = await call("sankhya_opportunity_get", { sfOppId: "006XX0000012345" });
     expect(get).toHaveBeenCalledWith("opportunity", { sfOppId: "006XX0000012345" });
     const [o] = items(res);
-    expect(o).toMatchObject({ idOpp: 9, value: 1500.5, frozen: false });
+    expect(o).toMatchObject({ idOpp: 9, value: 1500.5 });
     expect((o?.["items"] as unknown[]).length).toBe(50);
   });
 });
