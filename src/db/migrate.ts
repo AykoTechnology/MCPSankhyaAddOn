@@ -115,6 +115,34 @@ alter table admin_sessions add column role text not null default 'admin' check (
 alter table admin_sessions add column user_id uuid references users (id) on delete cascade;
 `,
   },
+  {
+    id: "005_profile_change_requests",
+    sql: `
+-- Second-person approval (ADR-0008): a profile change that releases more sensitive data waits here
+-- until a DIFFERENT administrator approves it. base_hash ties the request to the profile it was
+-- written against, so a stale request cannot overwrite a newer edit.
+create table profile_change_requests (
+  id                uuid primary key default gen_random_uuid(),
+  profile_name      text not null check (profile_name ~ '^[a-z0-9][a-z0-9-]{1,62}$'),
+  description       text not null default '',
+  tools             jsonb not null,
+  base_hash         text not null,
+  reasons           jsonb not null,
+  requested_by      text not null,
+  requested_subject text not null,
+  requested_at      timestamptz not null default now(),
+  status            text not null default 'pending'
+                      check (status in ('pending', 'approved', 'rejected', 'cancelled')),
+  decided_by        text,
+  decided_subject   text,
+  decided_at        timestamptz,
+  note              text
+);
+create unique index profile_change_requests_one_pending
+  on profile_change_requests (profile_name) where status = 'pending';
+create index profile_change_requests_status_idx on profile_change_requests (status, requested_at);
+`,
+  },
 ];
 
 export async function migrate(db: Db): Promise<string[]> {

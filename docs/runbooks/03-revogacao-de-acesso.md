@@ -36,3 +36,10 @@ para esvaziar o cache.
 3. Quando a pessoa voltar a ter acesso legítimo, o acesso é reativado pelo Entra (se foi o sync que
    a desativou) ou por um administrador (se foi `user-disable`), e **um token novo** é emitido: o
    antigo permanece revogado.
+
+## Reduzir o alcance de um perfil
+Tirar acesso de um perfil aplica na hora (a tela de perfis, `Save profile`). Já liberar dado pessoal ou
+financeiro, enfraquecer uma máscara ou subir um limite fica retido em `/approvals` até um segundo
+administrador aprovar. O histórico do perfil (`/profiles/<nome>/history`) mostra quem pediu, quem
+aprovou e o antes/depois, e serve para reverter: abra o estado anterior e salve de novo.
+

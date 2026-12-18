@@ -24,7 +24,7 @@ import { Auditor } from "../src/telemetry/audit.js";
 import { createLogger } from "../src/telemetry/logger.js";
 import { ResultCache } from "../src/guards/cache.js";
 import { UsageLimiter } from "../src/guards/limits.js";
-import { toolCatalog } from "../src/tools/catalog.js";
+import { adminCatalogOptions, toolCatalog } from "../src/tools/catalog.js";
 
 /** Generous limits so unrelated tests never trip them. */
 export function testGuards(overrides: Partial<ConstructorParameters<typeof UsageLimiter>[0]> = {}) {
@@ -54,7 +54,7 @@ export async function makeAuthApp(
   const catalog = toolCatalog();
   // TTL 0: tests observe admin changes immediately; the cache itself has its own test.
   const auth = new AuthService(db, catalog, { tokenCacheMs: 0, policyCacheMs: 0 });
-  const admin = new AdminService(db, catalog, () => auth.invalidate());
+  const admin = new AdminService(db, catalog, () => auth.invalidate(), adminCatalogOptions());
   const logger = createLogger("silent");
   const get = vi.fn(() => Promise.resolve(options.rows ?? [PRODUCT_ROW]));
   const sessionOk = options.sessionOk ?? true;

@@ -1,4 +1,4 @@
-import { toolCatalog } from "../../tools/catalog.js";
+import { adminCatalogOptions, toolCatalog } from "../../tools/catalog.js";
 import { openPostgres } from "../../db/db.js";
 import { MIGRATIONS } from "../../db/migrate.js";
 import { createLogger } from "../../telemetry/logger.js";
@@ -28,7 +28,7 @@ export async function startAdminUi(config: AdminUiConfig = loadAdminUiConfig()) 
   }
   const server = createAdminUiServer({
     config,
-    admin: new AdminService(db, toolCatalog()),
+    admin: new AdminService(db, toolCatalog(), undefined, adminCatalogOptions()),
     oidc: new OidcClient(config.oidc),
     sessions: new AdminSessions(db, config.session),
     logger,

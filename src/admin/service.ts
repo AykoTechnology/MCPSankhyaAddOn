@@ -7,6 +7,14 @@ import {
   tokenPrefix,
 } from "../auth/tokens.js";
 import { type Grants, MASK_KINDS, type MaskKind, mergeGrants } from "../policy/grants.js";
+import {
+  type ProfileSnapshot,
+  type ProfileToolSpec,
+  normalizeTools,
+  profileHash,
+  snapshotOf,
+} from "../policy/profile.js";
+import { approvalReasons } from "../policy/sensitivity.js";
 import { loadGrantRows } from "../policy/store.js";
 
 export class AdminError extends Error {}
@@ -14,11 +22,35 @@ export class AdminError extends Error {}
 /** Active (not revoked, not expired) tokens one user may hold at the same time. */
 export const MAX_ACTIVE_TOKENS = 5;
 
-export interface ProfileToolInput {
-  tool: string;
-  fields: string[];
-  maxRecords?: number;
-  masks?: Record<string, MaskKind>;
+export type ProfileToolInput = ProfileToolSpec;
+
+/** A change waits this long for a second administrator before it expires. */
+export const CHANGE_REQUEST_TTL_DAYS = 7;
+
+export interface ChangeRequest {
+  id: string;
+  profileName: string;
+  description: string;
+  tools: ProfileToolInput[];
+  reasons: string[];
+  requestedBy: string;
+  requestedSubject: string;
+  requestedAt: Date | string;
+  status: "pending" | "approved" | "rejected" | "cancelled";
+  decidedBy: string | null;
+  decidedAt: Date | string | null;
+  note: string | null;
+  baseHash: string;
+}
+
+export type SubmitResult =
+  { applied: true } | { applied: false; requestId: string; reasons: string[] };
+
+export interface AdminCatalogOptions {
+  /** Child collections per tool (contacts, items...), the only keys a child mask may name. */
+  children?: ReadonlyMap<string, Readonly<Record<string, readonly string[]>>>;
+  /** Each tool's own record cap. */
+  caps?: ReadonlyMap<string, number>;
 }
 
 export interface ProfileView {
@@ -55,6 +87,7 @@ export class AdminService {
     private readonly db: Db,
     private readonly catalog: ReadonlyMap<string, readonly string[]>,
     private readonly onChange: () => void = () => undefined,
+    private readonly options: AdminCatalogOptions = {},
   ) {}
 
   private async audit(
@@ -252,6 +285,69 @@ export class AdminService {
     return row ?? {};
   }
 
+  /** Read-only numbers for the operations panel. Usage metrics of /mcp live in OTel and the audit stream. */
+  async opsSummary(): Promise<{
+    usersByStatus: Record<string, number>;
+    tokensExpiringSoon: number;
+    tokensNeverUsed: number;
+    lastSyncAt: Date | string | null;
+    pendingApprovals: number;
+    loginDenied24h: number;
+    topActions: { action: string; n: number }[];
+  }> {
+    const users = await this.db.query<{ status: string; n: number }>(
+      "select status, count(*)::int as n from users group by status",
+    );
+    const [t] = await this.db.query<{ soon: number; never: number }>(
+      `select count(*) filter (where expires_at <= now() + interval '7 days')::int as soon,
+              count(*) filter (where last_used_at is null)::int as never
+         from tokens where revoked_at is null and expires_at > now()`,
+    );
+    const [sync] = await this.db.query<{ at: Date | string | null }>(
+      "select max(synced_at) as at from users",
+    );
+    const [pending] = await this.db.query<{ n: number }>(
+      "select count(*)::int as n from profile_change_requests where status = 'pending'",
+    );
+    const [denied] = await this.db.query<{ n: number }>(
+      "select count(*)::int as n from audit_log where action = 'ui.login_denied' and at > now() - interval '24 hours'",
+    );
+    const top = await this.db.query<{ action: string; n: number }>(
+      `select action, count(*)::int as n from audit_log
+        where at > now() - interval '7 days' group by action order by n desc, action limit 8`,
+    );
+    return {
+      usersByStatus: Object.fromEntries(users.map((u) => [u.status, u.n])),
+      tokensExpiringSoon: t?.soon ?? 0,
+      tokensNeverUsed: t?.never ?? 0,
+      lastSyncAt: sync?.at ?? null,
+      pendingApprovals: pending?.n ?? 0,
+      loginDenied24h: denied?.n ?? 0,
+      topActions: top,
+    };
+  }
+
+  /** Newest first; `before` is the id of the last row already shown. The detail is returned as stored. */
+  async recentAudit(options: { action?: string; before?: number; limit?: number } = {}): Promise<
+    {
+      id: number;
+      at: Date | string;
+      actor: string;
+      action: string;
+      target: string;
+      detail: unknown;
+    }[]
+  > {
+    const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
+    return this.db.query(
+      `select id::int as id, at, actor, action, target, detail from audit_log
+        where ($1::text is null or action = $1)
+          and ($2::bigint is null or id < $2)
+        order by id desc limit $3`,
+      [options.action ?? null, options.before ?? null, limit],
+    );
+  }
+
   async upsertUser(input: UserInput, actor: string): Promise<string> {
     const rows = await this.db.query<{ id: string }>(
       `insert into users (tenant_id, entra_oid, upn, display_name, synced_at)
@@ -294,12 +390,26 @@ export class AdminService {
     this.onChange();
   }
 
-  /** Creates or replaces a profile (full replacement of its tools). */
+  /**
+   * Creates or replaces a profile (full replacement of its tools) and records before/after in the
+   * audit trail. This is the raw write: the management UI goes through `submitProfileChange`, which
+   * holds back changes that release more sensitive data until a second administrator approves.
+   */
   async saveProfile(
     name: string,
     description: string,
     tools: readonly ProfileToolInput[],
     actor: string,
+  ): Promise<string> {
+    return this.writeProfile(name, description, tools, actor, {});
+  }
+
+  private async writeProfile(
+    name: string,
+    description: string,
+    tools: readonly ProfileToolInput[],
+    actor: string,
+    extra: object,
   ): Promise<string> {
     if (!/^[a-z0-9][a-z0-9-]{1,62}$/.test(name)) {
       throw new AdminError(
@@ -307,6 +417,7 @@ export class AdminService {
       );
     }
     for (const t of tools) this.validateTool(t);
+    const before = await this.getProfile(name);
 
     const rows = await this.db.query<{ id: string }>(
       `insert into profiles (name, description, updated_by) values ($1, $2, $3)
@@ -324,9 +435,243 @@ export class AdminService {
         [id, t.tool, JSON.stringify(t.fields), JSON.stringify(t.masks ?? {}), t.maxRecords ?? null],
       );
     }
-    await this.audit(actor, "profile.save", name, { tools: tools.map((t) => t.tool) });
+    await this.audit(actor, "profile.save", name, {
+      tools: tools.map((t) => t.tool),
+      before: before ? snapshotOf(before.description, before.tools) : null,
+      after: snapshotOf(description, tools),
+      ...extra,
+    });
     this.onChange();
     return id;
+  }
+
+  /** Deleting is refused while the profile is still assigned: removing access is a deliberate step. */
+  async deleteProfile(name: string, actor: string): Promise<void> {
+    const profile = await this.getProfile(name);
+    if (!profile) throw new AdminError("There is no such profile.");
+    const holders = await this.db.query<{ n: number }>(
+      `select count(*)::int as n from assignments a join profiles p on p.id = a.profile_id
+        where p.name = $1`,
+      [name],
+    );
+    if ((holders[0]?.n ?? 0) > 0) {
+      throw new AdminError("This profile is still assigned. Remove its assignments first.");
+    }
+    await this.db.query("delete from profiles where name = $1", [name]);
+    await this.audit(actor, "profile.delete", name, {
+      before: snapshotOf(profile.description, profile.tools),
+      after: null,
+    });
+    this.onChange();
+  }
+
+  /** Newest first. Each entry carries the snapshots recorded at the time, or null. */
+  async profileHistory(
+    name: string,
+    limit = 50,
+  ): Promise<
+    {
+      id: number;
+      at: Date | string;
+      actor: string;
+      action: string;
+      before: ProfileSnapshot | undefined;
+      after: ProfileSnapshot | undefined;
+      via: string | undefined;
+      requestedBy: string | undefined;
+    }[]
+  > {
+    const rows = await this.db.query<{
+      id: number | string;
+      at: Date | string;
+      actor: string;
+      action: string;
+      detail: Record<string, unknown> | null;
+    }>(
+      `select id, at, actor, action, detail from audit_log
+        where target = $1 and action in ('profile.save', 'profile.delete')
+        order by id desc limit $2`,
+      [name, limit],
+    );
+    const snap = (v: unknown): ProfileSnapshot | undefined =>
+      v && typeof v === "object" ? (v as ProfileSnapshot) : undefined;
+    return rows.map((r) => ({
+      id: Number(r.id),
+      at: r.at,
+      actor: r.actor,
+      action: r.action,
+      before: snap(r.detail?.["before"]),
+      after: snap(r.detail?.["after"]),
+      via: typeof r.detail?.["approvedBy"] === "string" ? r.detail["approvedBy"] : undefined,
+      requestedBy:
+        typeof r.detail?.["requestedBy"] === "string" ? r.detail["requestedBy"] : undefined,
+    }));
+  }
+
+  /**
+   * The management UI's entry point for saving a profile. A change that releases more sensitive
+   * data than the profile does today is held as a request for a second administrator; everything
+   * else is applied immediately.
+   */
+  async submitProfileChange(
+    name: string,
+    description: string,
+    tools: readonly ProfileToolInput[],
+    actor: string,
+    subject: string,
+  ): Promise<SubmitResult> {
+    if (!/^[a-z0-9][a-z0-9-]{1,62}$/.test(name)) {
+      throw new AdminError(
+        "Profile name must be lowercase letters, digits and dashes (2-63 chars).",
+      );
+    }
+    for (const t of tools) this.validateTool(t);
+    const before = await this.getProfile(name);
+    const reasons = approvalReasons(
+      before?.tools,
+      normalizeTools(tools),
+      this.options.caps ?? new Map(),
+    );
+    if (reasons.length === 0) {
+      await this.writeProfile(name, description, tools, actor, {});
+      return { applied: true };
+    }
+    if (await this.pendingChangeFor(name)) {
+      throw new AdminError(
+        "A change to this profile is already waiting for approval: decide it first.",
+      );
+    }
+    const rows = await this.db.query<{ id: string }>(
+      `insert into profile_change_requests
+         (profile_name, description, tools, base_hash, reasons, requested_by, requested_subject)
+       values ($1, $2, $3::jsonb, $4, $5::jsonb, $6, $7) returning id`,
+      [
+        name,
+        description,
+        JSON.stringify(normalizeTools(tools)),
+        profileHash(before ? snapshotOf(before.description, before.tools) : undefined),
+        JSON.stringify(reasons),
+        actor,
+        subject,
+      ],
+    );
+    const id = rows[0]?.id;
+    await this.audit(actor, "profile.change_requested", name, { requestId: id, reasons });
+    return { applied: false, requestId: id as string, reasons };
+  }
+
+  private toRequest(r: Record<string, unknown>): ChangeRequest {
+    return {
+      id: r["id"] as string,
+      profileName: r["profile_name"] as string,
+      description: r["description"] as string,
+      tools: r["tools"] as ProfileToolInput[],
+      reasons: r["reasons"] as string[],
+      requestedBy: r["requested_by"] as string,
+      requestedSubject: r["requested_subject"] as string,
+      requestedAt: r["requested_at"] as Date | string,
+      status: r["status"] as ChangeRequest["status"],
+      decidedBy: (r["decided_by"] as string | null) ?? null,
+      decidedAt: (r["decided_at"] as Date | string | null) ?? null,
+      note: (r["note"] as string | null) ?? null,
+      baseHash: r["base_hash"] as string,
+    };
+  }
+
+  async listChangeRequests(
+    status: ChangeRequest["status"] | "all" = "pending",
+    limit = 100,
+  ): Promise<ChangeRequest[]> {
+    const rows = await this.db.query(
+      `select * from profile_change_requests
+        where ($1 = 'all' or status = $1) order by requested_at desc limit $2`,
+      [status, limit],
+    );
+    return rows.map((r) => this.toRequest(r));
+  }
+
+  async getChangeRequest(id: string): Promise<ChangeRequest | undefined> {
+    const rows = await this.db.query("select * from profile_change_requests where id::text = $1", [
+      id,
+    ]);
+    return rows[0] ? this.toRequest(rows[0]) : undefined;
+  }
+
+  async pendingChangeFor(name: string): Promise<ChangeRequest | undefined> {
+    const rows = await this.db.query(
+      "select * from profile_change_requests where profile_name = $1 and status = 'pending'",
+      [name],
+    );
+    return rows[0] ? this.toRequest(rows[0]) : undefined;
+  }
+
+  /** True when the profile is no longer the one the request was written against. */
+  async isStale(request: ChangeRequest): Promise<boolean> {
+    const current = await this.getProfile(request.profileName);
+    const nowHash = profileHash(
+      current ? snapshotOf(current.description, current.tools) : undefined,
+    );
+    return request.baseHash !== nowHash;
+  }
+
+  /**
+   * Approve or reject a held change. Approval needs a DIFFERENT person than the requester; the
+   * requester may withdraw (cancel) their own. A request older than CHANGE_REQUEST_TTL_DAYS, or
+   * written against a profile that has changed since, cannot be approved.
+   */
+  async decideChangeRequest(
+    id: string,
+    decision: "approve" | "reject",
+    actor: string,
+    subject: string,
+    note = "",
+  ): Promise<void> {
+    const request = await this.getChangeRequest(id);
+    if (!request || request.status !== "pending") {
+      throw new AdminError("There is no pending change with that id.");
+    }
+    const own = request.requestedSubject === subject;
+    const status = decision === "approve" ? "approved" : own ? "cancelled" : "rejected";
+    if (decision === "approve") {
+      if (own) throw new AdminError("A second administrator must approve this change.");
+      const age = Date.now() - new Date(request.requestedAt).getTime();
+      if (age > CHANGE_REQUEST_TTL_DAYS * 86_400_000) {
+        throw new AdminError("This request has expired. Submit the change again.");
+      }
+      if (await this.isStale(request)) {
+        throw new AdminError(
+          "The profile changed after this request was made. Reject it and submit again.",
+        );
+      }
+    }
+    // Claim first (atomic): two approvers cannot both apply it.
+    const claimed = await this.db.query(
+      `update profile_change_requests
+          set status = $2, decided_by = $3, decided_subject = $4, decided_at = now(), note = $5
+        where id::text = $1 and status = 'pending' returning id`,
+      [id, status, actor, subject, note.slice(0, 300)],
+    );
+    if (claimed.length === 0) throw new AdminError("This change was already decided.");
+    if (decision === "approve") {
+      try {
+        await this.writeProfile(request.profileName, request.description, request.tools, actor, {
+          requestId: id,
+          requestedBy: request.requestedBy,
+          approvedBy: actor,
+        });
+      } catch (error) {
+        await this.db.query(
+          `update profile_change_requests set status = 'pending', decided_by = null,
+             decided_subject = null, decided_at = null, note = null where id::text = $1`,
+          [id],
+        );
+        throw error;
+      }
+    }
+    await this.audit(actor, `profile.change_${status}`, request.profileName, {
+      requestId: id,
+      requestedBy: request.requestedBy,
+    });
   }
 
   private validateTool(t: ProfileToolInput): void {
@@ -338,8 +683,15 @@ export class AdminService {
     }
     for (const [f, kind] of Object.entries(t.masks ?? {})) {
       // "contacts.email" masks a child column of the granted "contacts" field.
-      if (!t.fields.includes(f.split(".")[0] ?? f)) {
+      const [root, child, ...rest] = f.split(".");
+      if (!t.fields.includes(root ?? f)) {
         throw new AdminError(`Tool ${t.tool}: mask on ungranted field "${f}".`);
+      }
+      if (child !== undefined) {
+        const known = this.options.children?.get(t.tool)?.[root ?? ""];
+        if (rest.length > 0 || !known?.includes(child)) {
+          throw new AdminError(`Tool ${t.tool}: "${f}" is not a child column.`);
+        }
       }
       if (!MASK_KINDS.includes(kind)) {
         throw new AdminError(`Tool ${t.tool}: unknown mask ${JSON.stringify(kind)}.`);

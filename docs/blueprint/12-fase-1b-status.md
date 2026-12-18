@@ -26,7 +26,7 @@ Branch `claude/phase-1b-admin-ui`. Decisão: ADR-0008.
   só oferece as colunas que cada tool declara (o formulário é gerado do catálogo), com máscara
   (`redact|last4|email|cpf`) e limite de registros por tool. Cria ou edita; o nome não muda e uma
   criação nunca sobrescreve um perfil existente. Máscaras em colunas filhas (`contacts.email`)
-  são preservadas e editáveis, mas só se criam pela CLI. Campos com dado pessoal ou financeiro
+  são preservadas e, desde a fatia 5, editáveis na própria tela. Campos com dado pessoal ou financeiro
   levam uma etiqueta de texto (`personal data` / `financial`).
 - **Todo salvamento** passa por `AdminService.saveProfile` (que valida de novo contra o catálogo),
   exige sessão, `Origin` do mesmo site e token CSRF, aceita no máximo 32 KB e grava `profile.save`
@@ -60,11 +60,41 @@ Branch `claude/phase-1b-admin-ui`. Decisão: ADR-0008.
   site), fixada por um teste, e conferi no Chromium que criar token, salvar perfil, revogar e sair
   funcionam. Qualquer mudança de cabeçalho nessa UI deve ser conferida em um navegador de verdade.
 
-## Próximas fatias
-1. Atribuições a usuários e grupos e desativação.
-3. Tokens (autoatendimento, papel `mcp-user`), com o texto exibido uma única vez.
-4. Aprovação de segunda pessoa para perfis que liberam dados de pessoas ou preços.
-5. Painel de operação somente leitura (ou dashboards do OpenTelemetry).
+## Fatia 3 — papéis e tokens de autoatendimento
+Papéis `admin` e `user` na sessão (migração `004_admin_ui_roles`); o usuário gera, lista e revoga os
+próprios tokens (texto exibido uma única vez, só o hash gravado, limite de tokens ativos); o
+administrador vê e revoga, mas não cria token para outra pessoa. Detalhes no ADR-0008.
+
+## Fatia 4 — atribuições, grupos e estado do usuário
+Atribuir e remover perfis de usuários e de grupos do Entra, ativar e desativar usuário (uma conta
+desativada pela sincronização só volta pelo Entra) e a lista de grupos conhecidos. Detalhes no
+ADR-0008.
+
+## Fatia 5 — aprovação, histórico, exclusão, máscaras filhas e operação
+- **Aprovação de segunda pessoa** (`/approvals`, `/approvals/<id>`): mudança que libera dado pessoal
+  ou financeiro, enfraquece uma máscara ou aumenta limite fica retida até outro administrador
+  aprovar. O autor só retira o pedido; validade de 7 dias; um pendente por perfil; pedido velho
+  demais ou escrito contra um perfil que mudou depois não se aplica. Migração
+  `005_profile_change_requests`.
+- **Histórico** (`/profiles/<nome>/history`): antes e depois de cada gravação e exclusão, com quem
+  pediu e quem aprovou.
+- **Exclusão** de perfil sem atribuições.
+- **Máscaras em colunas filhas** no editor, derivadas do esquema de saída de cada tool
+  (`ToolEntry.children`); chave fora disso é recusada.
+- **Painel de operação** (`/ops`), somente leitura: usuários por estado, tokens a vencer e nunca
+  usados, última sincronização, aprovações pendentes, logins negados em 24 h e a auditoria com
+  filtro por ação e paginação.
+- **Testes:** 11 novos de segurança na UI e `test/unit/profile-policy.test.ts`. Conferi por
+  mutação que cada uma destas regras derruba teste ao ser removida: requisitante aprovando o
+  próprio pedido, checagem de perfil alterado, regra de campo sensível e papel de administrador nos
+  `POST`.
+- **Achados em navegador real (corrigidos):** depois de reter a criação de um perfil o redirecionamento
+  caía em "Not found" (o perfil ainda não existe) e agora vai para `/approvals`; e o histórico
+  atribuía a gravação ao aprovador, quando agora mostra quem pediu e quem aprovou.
+- **Limites conhecidos:** atribuir um perfil sensível a alguém não exige aprovação (o controle está
+  no conteúdo do perfil); a CLI `profile-save` grava direto, sem aprovação, e fica auditada;
+  entradas de histórico anteriores a esta fatia não têm detalhe; reverter é manual (abrir o
+  estado anterior no histórico e salvar de novo), sem botão de reversão.
 
 ## Depende de fora
 - Registro do app **Web** no Entra para a UI (redirect `<ADMIN_PUBLIC_URL>/auth/callback`), com a

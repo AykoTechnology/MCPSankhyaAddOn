@@ -1,28 +1,11 @@
 import { type Grants, MASK_KINDS, type MaskKind } from "../../policy/grants.js";
+import { SENSITIVE } from "../../policy/sensitivity.js";
 import { FIELD_DOCS } from "../../resources/glossary.js";
 import { TOOLS } from "../../tools/catalog.js";
 import type { ProfileToolInput, ProfileView } from "../service.js";
 import { Html, esc } from "./html.js";
 
-/**
- * Fields that carry personal or financial data. The editor flags them so nobody grants them by
- * accident; a test keeps this list aligned with the tool catalog. (Second-person approval for
- * releasing them is a later slice, see docs/blueprint/12-fase-1b-status.md.)
- */
-export const SENSITIVE: Readonly<
-  Record<string, Readonly<Record<string, "personal" | "financial">>>
-> = {
-  sankhya_partner_get: {
-    document: "personal",
-    email: "personal",
-    phone: "personal",
-    contacts: "personal",
-  },
-  sankhya_contact_get: { name: "personal", email: "personal" },
-  sankhya_seller_get: { email: "personal" },
-  sankhya_contract_get: { items: "financial", prices: "financial" },
-  sankhya_opportunity_get: { value: "financial", items: "financial" },
-};
+export { SENSITIVE };
 
 export const MAX_PROFILE_FORM_BYTES = 32 * 1024;
 
@@ -89,7 +72,12 @@ export interface FormState {
 }
 
 /** Editor. Only the columns a tool declares are offered: the page cannot widen the code. */
-export function profileForm(csrf: string, state: FormState, error?: string): string {
+export function profileForm(
+  csrf: string,
+  state: FormState,
+  error?: string,
+  extra: { pending?: boolean; assigned?: boolean } = {},
+): string {
   const granted = new Map(state.tools.map((t) => [t.tool, t]));
   const sections = TOOLS.map((tool) => {
     const g = granted.get(tool.name);
@@ -105,16 +93,16 @@ ${maskSelect(`mask.${tool.name}|${column}`, column, g?.masks?.[column])}
 <span class="doc">${esc(docs[column] ?? "")}</span>
 </div>`;
     });
-    // Masks on child columns (contacts.email) are kept and editable, but are added with the CLI.
-    const children = Object.entries(g?.masks ?? {})
-      .filter(([k]) => k.includes("."))
-      .map(
-        ([
-          k,
-          kind,
-        ]) => `<div class="col"><span></span><span class="name"><code>${esc(k)}</code><span class="tag info">child column</span></span>
-${maskSelect(`mask.${tool.name}|${k}`, k, kind)}</div>`,
-      );
+    // Masks on child collections (contacts.email): one row per child column the tool declares.
+    const children = Object.entries(tool.children).flatMap(([root, cols]) =>
+      cols.map((col) => {
+        const key = `${root}.${col}`;
+        const disabled = !(g?.fields.includes(root) ?? false);
+        return `<div class="col"><span></span><span class="name"><code>${esc(key)}</code><span class="tag info">child column</span>${tagFor(sensitive[root])}</span>
+${maskSelect(`mask.${tool.name}|${key}`, key, g?.masks?.[key])}
+<span class="doc">${esc(disabled ? `Applies when ${root} is granted.` : "")}</span></div>`;
+      }),
+    );
     return `<fieldset class="tool"><legend>${esc(tool.name)}</legend>
 <div class="cols">${rows.join("\n")}${children.join("\n")}</div>
 <div class="limit"><label for="max-${esc(tool.name)}">Max records</label>
@@ -134,9 +122,17 @@ ${maskSelect(`mask.${tool.name}|${k}`, k, kind)}</div>`,
 <input type="text" id="description" name="description" value="${esc(state.description)}" maxlength="300" autocomplete="off"></div>
 <p class="muted">A tool is granted when at least one of its fields is ticked. A user who holds several profiles gets the union of fields, the smallest record limit and the strictest mask.</p>
 ${sections.join("\n")}
-<div class="actions"><button type="submit" class="btn primary">${editing ? "Save profile" : "Create profile"}</button>
-<a class="btn" href="/profiles">Cancel</a></div>
-</form>`;
+<p class="muted">Changes that grant personal or financial data, weaken a mask or raise a record limit are held until a second administrator approves them.</p>
+<div class="actions"><button type="submit" class="btn primary"${extra.pending ? " disabled" : ""}>${editing ? "Save profile" : "Create profile"}</button>
+<a class="btn" href="/profiles">Cancel</a>${editing ? ` <a class="btn" href="/profiles/${esc(encodeURIComponent(state.name))}/history">History</a>` : ""}</div>
+</form>${
+    editing
+      ? extra.assigned
+        ? '<p class="muted">This profile is assigned: remove its assignments before deleting it.</p>'
+        : `<form method="post" action="/profiles/${esc(encodeURIComponent(state.name))}/delete" class="inline">
+<input type="hidden" name="csrf" value="${esc(csrf)}"><button type="submit" class="btn danger">Delete profile</button></form>`
+      : ""
+  }`;
 }
 
 /** Read-only summary of what a user effectively receives: the preview of the editor's result. */

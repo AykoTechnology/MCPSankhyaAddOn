@@ -40,6 +40,8 @@ function navFor(viewer: Viewer): readonly { href: string; label: string }[] {
           { href: "/users", label: "Users" },
           { href: "/groups", label: "Groups" },
           { href: "/profiles", label: "Profiles" },
+          { href: "/approvals", label: "Approvals" },
+          { href: "/ops", label: "Operations" },
         ]
       : []),
     ...(viewer.canTokens ? [{ href: "/tokens", label: "My tokens" }] : []),
@@ -177,6 +179,7 @@ form.inline { display: flex; gap: var(--space-3); align-items: center; flex-wrap
 .actions { display: flex; gap: var(--space-3); align-items: center; margin-top: var(--space-6); flex-wrap: wrap; }
 .center { max-width: 26rem; margin: var(--space-16) auto; text-align: center; }
 .notice { padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); border: 1px solid var(--color-border-strong); background: var(--color-bg-surface); margin-bottom: var(--space-4); }
+.btn.danger { border-color: var(--color-danger-border); color: var(--color-danger-fg); }
 .notice.error { border-color: var(--color-danger-border); background: var(--color-danger-bg); color: var(--color-danger-fg); }
 .notice.ok { border-color: var(--color-status-success); background: var(--color-status-success-bg); color: var(--color-status-success); }
 .field label, .limit label { display: block; font: 600 var(--font-caption-size)/1.4 var(--font-heading); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--color-text-secondary); margin-bottom: var(--space-1); }

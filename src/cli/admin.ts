@@ -7,7 +7,7 @@ import { DirectoryError, GraphDirectory } from "../entra/directory.js";
 import { EntraSync, SyncGuardError } from "../entra/sync.js";
 import { openPostgres } from "../db/db.js";
 import { migrate } from "../db/migrate.js";
-import { toolCatalog } from "../tools/catalog.js";
+import { adminCatalogOptions, toolCatalog } from "../tools/catalog.js";
 
 const USAGE = `Usage: node dist/cli/admin.js <command> [options]   (needs DATABASE_URL)
 
@@ -58,7 +58,7 @@ async function main(): Promise<void> {
   }
   const db = await openPostgres(url);
   try {
-    const admin = new AdminService(db, toolCatalog());
+    const admin = new AdminService(db, toolCatalog(), undefined, adminCatalogOptions());
     let result: unknown;
     switch (command) {
       case "migrate":

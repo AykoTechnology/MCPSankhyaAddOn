@@ -66,3 +66,28 @@ Código em `src/admin/ui/` (processo próprio: `node dist/admin/ui/main.js`; sem
 - Uma conta que a sincronização desativou só volta pelo Entra: a UI não a reativa, para não criar um
   estado que a próxima sincronização desfaria.
 
+## Quinta fatia entregue (2026-12-18): aprovação, histórico, exclusão, máscaras filhas e operação
+- **Regra de aprovação** (`src/policy/sensitivity.ts`): uma mudança precisa de um segundo
+  administrador só quando **libera mais** dado sensível do que o perfil libera hoje: campo pessoal ou
+  financeiro novo, máscara mais fraca sobre um deles (inclusive colunas filhas) ou limite de registros
+  maior numa tool que carrega algum. Remover acesso e mexer em campos não sensíveis aplicam na hora.
+  Um teste mantém a lista alinhada às colunas do catálogo.
+- **Quem pode aprovar:** outro administrador (outro `sub`). O autor só retira o próprio pedido. Um
+  pedido vale 7 dias, existe no máximo um pendente por perfil e nunca é aplicado se o perfil mudou
+  depois dele (hash do conteúdo). A decisão é reivindicada de forma atômica, então duas aprovações
+  simultâneas não aplicam duas vezes.
+- **Histórico antes/depois:** todo `profile.save` e `profile.delete` grava o conteúdo anterior e o
+  novo (só política, nenhum dado de cliente) e, quando houve aprovação, quem pediu e quem aprovou.
+  Entradas gravadas antes desta fatia não têm detalhe.
+- **Exclusão:** só de perfil sem atribuições; a remoção de acesso continua sendo um passo deliberado.
+- **Máscaras em colunas filhas** (`contacts.email`) saem do editor, geradas do esquema de saída de
+  cada tool, e o serviço recusa qualquer chave que não seja uma coluna filha declarada.
+- **Painel de operação** (`/ops`, só leitura): usuários por estado, tokens a vencer ou nunca usados,
+  última sincronização, aprovações pendentes, logins negados e o log de auditoria filtrável por
+  ação. Métricas de uso do `/mcp` continuam no OpenTelemetry e no fluxo de auditoria do plano de
+  dados.
+- **Caminho de contingência:** a CLI (`profile-save`) continua gravando direto, sem aprovação, e
+  fica auditada com o ator informado; é o procedimento do operador com acesso ao banco, não da UI. A
+  atribuição de um perfil já sensível a um usuário não passa por aprovação: o controle está no
+  conteúdo do perfil.
+

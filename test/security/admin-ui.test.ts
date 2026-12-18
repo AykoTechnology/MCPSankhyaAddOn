@@ -13,7 +13,7 @@ import { createAdminUiServer } from "../../src/admin/ui/server.js";
 import { AdminSessions } from "../../src/admin/ui/sessions.js";
 import { type Db, openEmbedded } from "../../src/db/db.js";
 import { migrate } from "../../src/db/migrate.js";
-import { toolCatalog } from "../../src/tools/catalog.js";
+import { adminCatalogOptions, toolCatalog } from "../../src/tools/catalog.js";
 
 const ADMIN_OID = "11111111-1111-1111-1111-111111111111";
 const OTHER_OID = "33333333-3333-3333-3333-333333333333";
@@ -138,7 +138,7 @@ async function setup(
   const clock = { now: Date.now() };
   const logs: string[] = [];
   const logger = pino({ level: "info" }, { write: (line: string) => void logs.push(line) });
-  const admin = new AdminService(db, toolCatalog());
+  const admin = new AdminService(db, toolCatalog(), undefined, adminCatalogOptions());
   const ui = createAdminUiServer({
     config,
     admin,
@@ -622,10 +622,10 @@ describe("profile editor", () => {
     const r = await post({
       name: "commercial-basic",
       description: "Catalog lookups",
-      f: [`${PRODUCT}|codProd`, `${PRODUCT}|description`, `${PARTNER}|name`, `${PARTNER}|email`],
+      f: [`${PRODUCT}|codProd`, `${PRODUCT}|description`, `${PARTNER}|name`],
       extra: [
         [`max.${PRODUCT}`, "25"],
-        [`mask.${PARTNER}|email`, "email"],
+        [`mask.${PARTNER}|name`, "last4"],
         [`mask.${PARTNER}|document`, "cpf"], // not granted: dropped, not an error
       ],
     });
@@ -637,7 +637,7 @@ describe("profile editor", () => {
     const product = stored?.tools.find((t) => t.tool === PRODUCT);
     expect(product).toMatchObject({ fields: ["codProd", "description"], maxRecords: 25 });
     const partner = stored?.tools.find((t) => t.tool === PARTNER);
-    expect(partner?.masks).toEqual({ email: "email" });
+    expect(partner?.masks).toEqual({ name: "last4" });
 
     const audit = await s.db.query<{ actor: string }>(
       "select actor from audit_log where action = 'profile.save'",
@@ -1403,5 +1403,376 @@ describe("assignments and user status", () => {
     );
     expect(page).not.toContain("<script>alert");
     expect(page).not.toContain('role="status"');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Second-person approval, history, delete, child masks, operations (phase 1B, slice 5)
+// ---------------------------------------------------------------------------------------------
+
+describe("approvals, history, delete and operations", () => {
+  const BOB = { oid: OTHER_OID, upn: "bob.admin@example.com", name: "Bob Admin" };
+  const SENSITIVE_FORM: [string, string][] = [
+    ["mode", "new"],
+    ["name", "finance-view"],
+    ["description", "Needs a second pair of eyes"],
+    ["f", `${PARTNER}|name`],
+    ["f", `${PARTNER}|email`],
+  ];
+
+  function forms(s: Setup, b: Browser) {
+    const csrfOf = async (path: string): Promise<string> => {
+      const html = await text(await b.request(`${s.base}${path}`));
+      return /name="csrf" value="([^"]+)"/.exec(html)?.[1] as string;
+    };
+    const send = (
+      path: string,
+      entries: [string, string][],
+      csrf: string | null,
+      headers: Record<string, string> = { origin: s.base },
+    ) =>
+      b.request(`${s.base}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
+        body: new URLSearchParams(
+          csrf === null ? entries : [["csrf", csrf], ...entries],
+        ).toString(),
+      });
+    return { csrfOf, send };
+  }
+
+  /** Two different administrators, each with their own session. */
+  async function twoAdmins() {
+    const s = await setup({ env: { ADMIN_OIDS: `${ADMIN_OID},${OTHER_OID}` } });
+    const a = new Browser();
+    await signIn(a, s);
+    s.issuer.state.identity = identity(BOB);
+    const b = new Browser();
+    await signIn(b, s);
+    return { s, a, b, fa: forms(s, a), fb: forms(s, b) };
+  }
+
+  const pending = async (s: Setup) => (await s.admin.listChangeRequests("pending"))[0];
+
+  it("applies a non-sensitive change at once and holds a sensitive one for a second administrator", async () => {
+    const { s, a, fa } = await twoAdmins();
+    const csrf = await fa.csrfOf("/profiles/_new");
+    const plain = await fa.send(
+      "/profiles",
+      [
+        ["mode", "new"],
+        ["name", "plain"],
+        ["f", `${PRODUCT}|codProd`],
+      ],
+      csrf,
+    );
+    expect(plain.headers.get("location")).toBe("/profiles/plain?saved=1");
+    expect(await s.admin.getProfile("plain")).toBeDefined();
+
+    const held = await fa.send("/profiles", SENSITIVE_FORM, csrf);
+    expect(held.status).toBe(302);
+    expect(held.headers.get("location")).toBe("/approvals?notice=held");
+    expect(await text(await a.request(`${s.base}/approvals?notice=held`))).toContain(
+      "Held for approval",
+    );
+    expect(await s.admin.getProfile("finance-view")).toBeUndefined();
+    const req = await pending(s);
+    expect(req?.reasons).toEqual([`grants ${PARTNER}.email (personal)`]);
+    expect(req?.requestedBy).toBe("ui:ana.admin@example.com");
+    const audit = await s.db.query(
+      "select 1 from audit_log where action = 'profile.change_requested'",
+    );
+    expect(audit).toHaveLength(1);
+  });
+
+  it("does not let the requester approve; they can only withdraw", async () => {
+    const { s, a, fa } = await twoAdmins();
+    const csrf = await fa.csrfOf("/profiles/_new");
+    await fa.send("/profiles", SENSITIVE_FORM, csrf);
+    const req = await pending(s);
+    const own = await text(await a.request(`${s.base}/approvals/${req?.id}`));
+    expect(own).toContain("another administrator must approve");
+    expect(own).not.toContain(`/approvals/${req?.id}/approve`);
+
+    const forced = await fa.send(`/approvals/${req?.id}/approve`, [], csrf);
+    expect(forced.status).toBe(400);
+    expect(await text(forced)).toContain("second administrator");
+    expect(await s.admin.getProfile("finance-view")).toBeUndefined();
+    expect((await pending(s))?.id).toBe(req?.id);
+
+    const withdraw = await fa.send(`/approvals/${req?.id}/reject`, [], csrf);
+    expect(withdraw.headers.get("location")).toBe("/approvals?notice=withdrawn");
+    expect((await s.admin.getChangeRequest(req?.id as string))?.status).toBe("cancelled");
+  });
+
+  it("applies the change when a different administrator approves, once, and records both", async () => {
+    const { s, b, fa, fb } = await twoAdmins();
+    await fa.send("/profiles", SENSITIVE_FORM, await fa.csrfOf("/profiles/_new"));
+    const req = await pending(s);
+    const page = await text(await b.request(`${s.base}/approvals/${req?.id}`));
+    expect(page).toContain(`+ ${PARTNER}: email, name`);
+    expect(page).toContain("Approve and apply");
+
+    const csrfB = await fb.csrfOf("/approvals");
+    const ok = await fb.send(
+      `/approvals/${req?.id}/approve`,
+      [["note", "checked with legal"]],
+      csrfB,
+    );
+    expect(ok.headers.get("location")).toBe("/approvals?notice=approved");
+    expect((await s.admin.getProfile("finance-view"))?.tools[0]?.fields).toEqual(["email", "name"]);
+    const done = await s.admin.getChangeRequest(req?.id as string);
+    expect(done).toMatchObject({
+      status: "approved",
+      decidedBy: "ui:bob.admin@example.com",
+      note: "checked with legal",
+    });
+
+    const again = await fb.send(`/approvals/${req?.id}/approve`, [], csrfB);
+    expect(again.status).toBe(400);
+    const hist = await text(await b.request(`${s.base}/profiles/finance-view/history`));
+    expect(hist).toContain("by ui:ana.admin@example.com · approved by ui:bob.admin@example.com");
+    expect(hist).toContain("profile created");
+    expect(hist).toContain(`+ ${PARTNER}: email, name`);
+  });
+
+  it("refuses to approve a request written against a profile that has changed since", async () => {
+    const { s, b, fa, fb } = await twoAdmins();
+    await s.admin.saveProfile(
+      "finance-view",
+      "v1",
+      [{ tool: PRODUCT, fields: ["codProd"] }],
+      "test",
+    );
+    const csrfA = await fa.csrfOf("/profiles/_new");
+    await fa.send(
+      "/profiles",
+      [
+        ["mode", "edit"],
+        ["name", "finance-view"],
+        ["description", "v1"],
+        ["f", `${PRODUCT}|codProd`],
+        ["f", `${PARTNER}|email`],
+      ],
+      csrfA,
+    );
+    const req = await pending(s);
+    expect(req).toBeDefined();
+    await s.admin.saveProfile(
+      "finance-view",
+      "v2",
+      [{ tool: PRODUCT, fields: ["codProd"] }],
+      "test",
+    );
+
+    const page = await text(await b.request(`${s.base}/approvals/${req?.id}`));
+    expect(page).toContain("changed after this request");
+    expect(page).not.toContain("Approve and apply");
+    const csrfB = await fb.csrfOf("/approvals");
+    const r = await fb.send(`/approvals/${req?.id}/approve`, [], csrfB);
+    expect(r.status).toBe(400);
+    expect((await s.admin.getProfile("finance-view"))?.tools.map((t) => t.tool)).toEqual([PRODUCT]);
+    expect((await fb.send(`/approvals/${req?.id}/reject`, [], csrfB)).status).toBe(302);
+    expect((await s.admin.getChangeRequest(req?.id as string))?.status).toBe("rejected");
+  });
+
+  it("expires an old request and allows only one pending request per profile", async () => {
+    const { s, fa } = await twoAdmins();
+    const csrf = await fa.csrfOf("/profiles/_new");
+    await fa.send("/profiles", SENSITIVE_FORM, csrf);
+    const second = await fa.send("/profiles", SENSITIVE_FORM, csrf);
+    expect(second.status).toBe(400);
+    expect(await s.db.query("select 1 from profile_change_requests")).toHaveLength(1);
+    const req = await pending(s);
+    await s.db.query("update profile_change_requests set requested_at = now() - interval '8 days'");
+    await expect(
+      s.admin.decideChangeRequest(req?.id as string, "approve", "ui:bob", "other-subject"),
+    ).rejects.toThrow(/expired/);
+    expect(await s.admin.getProfile("finance-view")).toBeUndefined();
+  });
+
+  it("guards every new POST with a session, the CSRF token, the same origin and the admin role", async () => {
+    const { s, fa, fb } = await twoAdmins();
+    await fa.send("/profiles", SENSITIVE_FORM, await fa.csrfOf("/profiles/_new"));
+    const req = await pending(s);
+    await s.admin.saveProfile("doomed", "", [{ tool: PRODUCT, fields: ["codProd"] }], "test");
+    const csrfB = await fb.csrfOf("/approvals");
+    const targets = [
+      `/approvals/${req?.id}/approve`,
+      `/approvals/${req?.id}/reject`,
+      "/profiles/doomed/delete",
+    ];
+    for (const path of targets) {
+      for (const [label, r] of [
+        ["no token", await fb.send(path, [], null)],
+        ["wrong token", await fb.send(path, [], "wrong")],
+        ["foreign origin", await fb.send(path, [], csrfB, { origin: "https://evil.example" })],
+        ["no origin", await fb.send(path, [], csrfB, {})],
+        ["cross-site", await fb.send(path, [], csrfB, { "sec-fetch-site": "cross-site" })],
+      ] as const) {
+        expect(r.status, `${path} ${label}`).toBe(403);
+      }
+      const anon = await new Browser().request(`${s.base}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", origin: s.base },
+        body: "csrf=x",
+      });
+      expect(anon.status, path).toBe(401);
+    }
+    expect((await pending(s))?.id).toBe(req?.id);
+    expect(await s.admin.getProfile("doomed")).toBeDefined();
+  });
+
+  it("keeps approvals, history, delete and operations away from a non-administrator", async () => {
+    const s = await setup({
+      identity: { oid: OTHER_OID, upn: "carol@example.com", name: "Carol" },
+    });
+    await s.admin.upsertUser(
+      { tenantId: TENANT, oid: OTHER_OID, upn: "carol@example.com", displayName: "Carol" },
+      "test",
+    );
+    await s.admin.saveProfile("doomed", "", [{ tool: PRODUCT, fields: ["codProd"] }], "test");
+    const b = new Browser();
+    await signIn(b, s);
+    const f = forms(s, b);
+    const csrf = await f.csrfOf("/tokens");
+    const id = "99999999-9999-9999-9999-999999999999";
+    for (const path of ["/approvals", `/approvals/${id}`, "/profiles/doomed/history", "/ops"]) {
+      expect((await b.request(`${s.base}${path}`)).status, path).toBe(403);
+    }
+    for (const path of [
+      `/approvals/${id}/approve`,
+      `/approvals/${id}/reject`,
+      "/profiles/doomed/delete",
+    ]) {
+      expect((await f.send(path, [], csrf)).status, path).toBe(403);
+    }
+    expect(await s.admin.getProfile("doomed")).toBeDefined();
+  });
+
+  it("escapes policy text in the approval, history and operations pages", async () => {
+    const { s, b, fa, fb } = await twoAdmins();
+    const evil = "<img src=x onerror=alert(1)>";
+    await s.admin.saveProfile(
+      "finance-view",
+      "plain",
+      [{ tool: PRODUCT, fields: ["codProd"] }],
+      "test",
+    );
+    await fa.send(
+      "/profiles",
+      [
+        ["mode", "edit"],
+        ["name", "finance-view"],
+        ["description", evil],
+        ["f", `${PRODUCT}|codProd`],
+        ["f", `${PARTNER}|email`],
+      ],
+      await fa.csrfOf("/profiles/_new"),
+    );
+    const req = await pending(s);
+    const detail = await text(await b.request(`${s.base}/approvals/${req?.id}`));
+    expect(detail).not.toContain("<img src=x");
+    expect(detail).toContain("&lt;img src=x");
+    await fb.send(
+      `/approvals/${req?.id}/approve`,
+      [["note", "<script>alert(2)</script>"]],
+      await fb.csrfOf("/approvals"),
+    );
+    const hist = await text(await b.request(`${s.base}/profiles/finance-view/history`));
+    expect(hist).not.toContain("<img src=x");
+    const list = await text(await b.request(`${s.base}/approvals`));
+    expect(list).not.toContain("<script>alert");
+    await s.db.query(
+      "insert into audit_log (actor, action, target, detail) values ('x', 'test.xss', 't', $1)",
+      [JSON.stringify({ a: "<script>alert(3)</script>" })],
+    );
+    const ops = await text(await b.request(`${s.base}/ops`));
+    expect(ops).not.toContain("<script>alert");
+    expect(ops).toContain("test.xss");
+  });
+
+  it("deletes a profile only when nobody holds it, and audits the deletion", async () => {
+    const { s, b, fa } = await twoAdmins();
+    await s.admin.saveProfile("temp", "t", [{ tool: PRODUCT, fields: ["codProd"] }], "test");
+    const uid = await s.admin.upsertUser(
+      { tenantId: TENANT, oid: "55555555-5555-5555-5555-555555555555", upn: "dave@example.com" },
+      "test",
+    );
+    await s.admin.assign({ type: "user", id: uid }, "temp", "test");
+    const csrf = await fa.csrfOf("/profiles");
+    const held = await text(await b.request(`${s.base}/profiles/temp`));
+    expect(held).not.toContain("/profiles/temp/delete");
+    const refused = await fa.send("/profiles/temp/delete", [], csrf);
+    expect(refused.status).toBe(400);
+    expect(await s.admin.getProfile("temp")).toBeDefined();
+
+    await s.admin.unassign({ type: "user", id: uid }, "temp", "test");
+    expect(await text(await b.request(`${s.base}/profiles/temp`))).toContain(
+      "/profiles/temp/delete",
+    );
+    const ok = await fa.send("/profiles/temp/delete", [], csrf);
+    expect(ok.headers.get("location")).toBe("/profiles?notice=deleted");
+    expect(await s.admin.getProfile("temp")).toBeUndefined();
+    const row = await s.db.query<{ detail: { before: { tools: unknown[] } } }>(
+      "select detail from audit_log where action = 'profile.delete'",
+    );
+    expect(row[0]?.detail.before.tools).toHaveLength(1);
+  });
+
+  it("offers masks only on the child columns a tool declares, and rejects the rest", async () => {
+    const { s, b, fa } = await twoAdmins();
+    const page = await text(await b.request(`${s.base}/profiles/_new`));
+    expect(page).toContain(`name="mask.${PARTNER}|contacts.email"`);
+    expect(page).toContain('name="mask.sankhya_contract_get|occurrences.description"');
+    expect(page).not.toContain("added with the CLI");
+    const csrf = await fa.csrfOf("/profiles/_new");
+    const ok = await fa.send(
+      "/profiles",
+      [
+        ["mode", "new"],
+        ["name", "child-masks"],
+        ["f", "sankhya_contract_get|occurrences"],
+        ["mask.sankhya_contract_get|occurrences.description", "redact"],
+        ["mask.sankhya_contract_get|items.codProd", "redact"], // root not granted: dropped
+      ],
+      csrf,
+    );
+    expect(ok.headers.get("location")).toBe("/profiles/child-masks?saved=1");
+    expect((await s.admin.getProfile("child-masks"))?.tools[0]?.masks).toEqual({
+      "occurrences.description": "redact",
+    });
+    const bad = await fa.send(
+      "/profiles",
+      [
+        ["mode", "new"],
+        ["name", "child-bad"],
+        ["f", "sankhya_contract_get|occurrences"],
+        ["mask.sankhya_contract_get|occurrences.bogus", "redact"],
+      ],
+      csrf,
+    );
+    expect(bad.status).toBe(400);
+    expect(await s.admin.getProfile("child-bad")).toBeUndefined();
+  });
+
+  it("shows read-only operations data and ignores a malformed filter or cursor", async () => {
+    const { s, b } = await twoAdmins();
+    await s.admin.saveProfile("seen", "", [{ tool: PRODUCT, fields: ["codProd"] }], "test");
+    const all = await text(await b.request(`${s.base}/ops`));
+    expect(all).toContain("profile.save");
+    expect(all).toContain("Pending approvals");
+    const only = await text(await b.request(`${s.base}/ops?action=profile.save`));
+    expect(only).toContain("profile.save");
+    expect(only).not.toContain("user.upsert");
+    const evil = await text(
+      await b.request(
+        `${s.base}/ops?action=${encodeURIComponent("<script>alert(1)</script>")}&before=abc`,
+      ),
+    );
+    expect(evil).not.toContain("<script>alert");
+    expect(evil).toContain("profile.save");
+    const post = await b.request(`${s.base}/ops`, { method: "POST", headers: { origin: s.base } });
+    expect(post.status).toBe(405);
   });
 });

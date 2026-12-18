@@ -35,6 +35,15 @@ import {
   statusForm,
 } from "./assignments.js";
 import {
+  ACTION_FILTER,
+  MAX_DECISION_FORM_BYTES,
+  MAX_NOTE_CHARS,
+  approvalDetail,
+  approvalList,
+  historyPage,
+  opsPage,
+} from "./approvals.js";
+import {
   MAX_TOKEN_FORM_BYTES,
   type TokenRow,
   createTokenForm,
@@ -526,14 +535,86 @@ ${createTokenForm(session.csrf, active, extra.label, extra.error)}`,
       show(404, `There is no profile named "${parsed.name}".`);
       return;
     }
+    let held: boolean;
     try {
-      await admin.saveProfile(parsed.name, parsed.description, parsed.tools, `ui:${session.upn}`);
+      const result = await admin.submitProfileChange(
+        parsed.name,
+        parsed.description,
+        parsed.tools,
+        `ui:${session.upn}`,
+        session.subject,
+      );
+      held = !result.applied;
     } catch (error) {
       if (!(error instanceof AdminError)) throw error;
       show(400, error.message);
       return;
     }
-    redirect(res, `/profiles/${encodeURIComponent(parsed.name)}?saved=1`);
+    redirect(
+      res,
+      held ? "/approvals?notice=held" : `/profiles/${encodeURIComponent(parsed.name)}?saved=1`,
+    );
+  }
+
+  /** Approve, reject or withdraw a held change. The service enforces approver != requester. */
+  async function decideAction(
+    req: IncomingMessage,
+    res: ServerResponse,
+    session: AdminSession,
+    id: string,
+    verb: string,
+  ): Promise<void> {
+    const form = await guardedForm(req, res, session, "/approvals", MAX_DECISION_FORM_BYTES);
+    if (!form) return;
+    const note = (form.get("note") ?? "").trim().slice(0, MAX_NOTE_CHARS);
+    const decision = verb === "approve" ? "approve" : "reject";
+    try {
+      const before = await admin.getChangeRequest(id);
+      await admin.decideChangeRequest(id, decision, `ui:${session.upn}`, session.subject, note);
+      const own = before?.requestedSubject === session.subject;
+      redirect(
+        res,
+        `/approvals?notice=${decision === "approve" ? "approved" : own ? "withdrawn" : "rejected"}`,
+      );
+    } catch (error) {
+      if (!(error instanceof AdminError)) throw error;
+      html(
+        res,
+        400,
+        layout(
+          "Could not decide",
+          "/approvals",
+          viewerOf(session),
+          `<p class="notice error" role="alert">${esc(error.message)}</p><p class="actions"><a class="btn" href="/approvals">Back</a></p>`,
+        ),
+      );
+    }
+  }
+
+  async function deleteProfileAction(
+    req: IncomingMessage,
+    res: ServerResponse,
+    session: AdminSession,
+    name: string,
+  ): Promise<void> {
+    const form = await guardedForm(req, res, session, "/profiles", MAX_TOKEN_FORM_BYTES);
+    if (!form) return;
+    try {
+      await admin.deleteProfile(name, `ui:${session.upn}`);
+      redirect(res, "/profiles?notice=deleted");
+    } catch (error) {
+      if (!(error instanceof AdminError)) throw error;
+      html(
+        res,
+        400,
+        layout(
+          "Could not delete",
+          "/profiles",
+          viewerOf(session),
+          `<p class="notice error" role="alert">${esc(error.message)}</p><p class="actions"><a class="btn" href="/profiles/${esc(encodeURIComponent(name))}">Back</a></p>`,
+        ),
+      );
+    }
   }
 
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -619,7 +700,9 @@ ${createTokenForm(session.csrf, active, extra.label, extra.error)}`,
           new RegExp(`^/users/(${UUID})/tokens/(${UUID})/revoke$`).exec(path) ??
           new RegExp(`^/users/(${UUID})/revoke-all$`).exec(path) ??
           new RegExp(`^/users/(${UUID})/(assign|unassign|status)$`).exec(path) ??
-          new RegExp(`^/groups/(${UUID})/(assign|unassign)$`).exec(path))
+          new RegExp(`^/groups/(${UUID})/(assign|unassign)$`).exec(path) ??
+          new RegExp(`^/approvals/(${UUID})/(approve|reject)$`).exec(path) ??
+          /^\/profiles\/([a-z0-9][a-z0-9-]{1,62})\/delete$/.exec(path))
         : null;
     if (method !== "GET" && !post) {
       res.writeHead(405, headers("text/plain; charset=utf-8", { allow: "GET" }));
@@ -647,6 +730,10 @@ ${createTokenForm(session.csrf, active, extra.label, extra.error)}`,
         else await revokeToken(req, res, session, session.userId, post[1] as string, "self");
       } else if (!isAdminRole) {
         forbidden(res, session);
+      } else if (path.startsWith("/approvals/")) {
+        await decideAction(req, res, session, post[1] as string, post[2] as string);
+      } else if (path.endsWith("/delete")) {
+        await deleteProfileAction(req, res, session, post[1] as string);
       } else if (/\/(assign|unassign|status)$/.test(path)) {
         await assignmentAction(
           req,
@@ -705,7 +792,7 @@ ${createTokenForm(session.csrf, active, extra.label, extra.error)}`,
           "/",
           viewer,
           `<div class="cards">${card("Users", o["users"])}${card("Active users", o["active_users"])}${card("Profiles", o["profiles"])}${card("Active tokens", o["active_tokens"])}</div>
-<p class="muted">Signed in as ${esc(session.upn)}. Profiles are edited here; assigning them to users and groups arrives next.</p>`,
+<p class="muted">Signed in as ${esc(session.upn)}.</p>`,
         ),
       );
       return;
@@ -846,6 +933,89 @@ ${richTable(
       );
       return;
     }
+    if (path === "/approvals") {
+      const all = await admin.listChangeRequests("all", 100);
+      const pending = all.filter((r) => r.status === "pending");
+      const decided = all.filter((r) => r.status !== "pending").slice(0, 20);
+      html(
+        res,
+        200,
+        layout(
+          "Approvals",
+          "/approvals",
+          viewer,
+          `${noticeOf(url)}<p class="muted">Changes that grant personal or financial data, weaken a mask or raise a record limit wait here for a second administrator.</p>
+<h2>Pending</h2>${approvalList(pending)}<h2>Recently decided</h2>${approvalList(decided)}`,
+        ),
+      );
+      return;
+    }
+    const approvalMatch = new RegExp(`^/approvals/(${UUID})$`).exec(path);
+    if (approvalMatch) {
+      const request = await admin.getChangeRequest(approvalMatch[1] as string);
+      if (!request) {
+        html(
+          res,
+          404,
+          layout("Not found", "/approvals", viewer, "<p>There is no such request.</p>"),
+        );
+        return;
+      }
+      const current = await admin.getProfile(request.profileName);
+      const stale = request.status === "pending" ? await admin.isStale(request) : false;
+      html(
+        res,
+        200,
+        layout(
+          "Approval",
+          "/approvals",
+          viewer,
+          approvalDetail(session.csrf, request, current, session.subject, stale),
+        ),
+      );
+      return;
+    }
+    const historyMatch = /^\/profiles\/([a-z0-9][a-z0-9-]{1,62})\/history$/.exec(path);
+    if (historyMatch) {
+      const name = historyMatch[1] as string;
+      html(
+        res,
+        200,
+        layout(
+          "Profile history",
+          "/profiles",
+          viewer,
+          historyPage(name, await admin.profileHistory(name)),
+        ),
+      );
+      return;
+    }
+    if (path === "/ops") {
+      const raw = url.searchParams.get("action") ?? "";
+      const filter = raw !== "" && ACTION_FILTER.test(raw) ? raw : undefined;
+      const beforeRaw = url.searchParams.get("before") ?? "";
+      const before = /^\d{1,15}$/.test(beforeRaw) ? Number(beforeRaw) : undefined;
+      const page = 50;
+      const rows = await admin.recentAudit({
+        ...(filter ? { action: filter } : {}),
+        ...(before !== undefined ? { before } : {}),
+        limit: page + 1,
+      });
+      const more = rows.length > page;
+      const shown = rows.slice(0, page);
+      const last = shown[shown.length - 1];
+      html(
+        res,
+        200,
+        layout(
+          "Operations",
+          "/ops",
+          viewer,
+          opsPage(await admin.opsSummary(), shown, filter, more && last ? last.id : undefined),
+        ),
+      );
+      return;
+    }
     if (path === "/profiles/_new") {
       html(
         res,
@@ -868,7 +1038,12 @@ ${richTable(
       const saved =
         url.searchParams.get("saved") === "1"
           ? '<p class="notice ok" role="status">Profile saved.</p>'
-          : "";
+          : noticeOf(url);
+      const pendingChange = await admin.pendingChangeFor(profile.name);
+      const who = await admin.profileAssignees(profile.name);
+      const pendingNote = pendingChange
+        ? `<p class="notice" role="status">A change by ${esc(pendingChange.requestedBy)} is waiting for approval. ${link(`/approvals/${pendingChange.id}`, "Review it").value}. Saving is disabled until it is decided.</p>`
+        : "";
       html(
         res,
         200,
@@ -877,7 +1052,11 @@ ${richTable(
           "/profiles",
           viewer,
           saved +
-            profileForm(session.csrf, toFormState(profile)) +
+            pendingNote +
+            profileForm(session.csrf, toFormState(profile), undefined, {
+              pending: pendingChange !== undefined,
+              assigned: who.users.length + who.groups.length > 0,
+            }) +
             (await assigneesSection(profile.name)),
         ),
       );
@@ -892,7 +1071,7 @@ ${richTable(
           "Profiles",
           "/profiles",
           viewer,
-          `<p class="actions"><a class="btn primary" href="/profiles/_new">New profile</a></p>
+          `${noticeOf(url)}<p class="actions"><a class="btn primary" href="/profiles/_new">New profile</a></p>
 ${richTable(
   ["Profile", "Description", "Tools", "Assignments", "Updated by"],
   rows.map((r) => [

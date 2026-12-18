@@ -18,7 +18,7 @@ import { Auditor, fileAuditSink } from "./telemetry/audit.js";
 import { registerGauges } from "./telemetry/instruments.js";
 import { startOtel } from "./telemetry/otel.js";
 import { createLogger } from "./telemetry/logger.js";
-import { toolCatalog } from "./tools/catalog.js";
+import { adminCatalogOptions, toolCatalog } from "./tools/catalog.js";
 import type { ToolDeps } from "./tools/framework.js";
 
 export interface App {
@@ -59,7 +59,7 @@ export async function createApp(config: AppConfig = loadConfig()): Promise<App> 
     throw new Error(`MCP_DISABLED_TOOLS names unknown tools: ${unknown.join(", ")}.`);
   }
   const auth = new AuthService(db, catalog);
-  const admin = new AdminService(db, catalog, () => auth.invalidate());
+  const admin = new AdminService(db, catalog, () => auth.invalidate(), adminCatalogOptions());
 
   const entraAgent = config.entra
     ? new Agent({ connections: 4, connect: { timeout: 5000 } })

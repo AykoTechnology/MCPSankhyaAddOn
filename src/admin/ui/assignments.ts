@@ -62,4 +62,9 @@ export const NOTICES: Readonly<Record<string, string>> = {
   unassigned: "Profile removed.",
   status: "User updated.",
   revoked: "Token revoked.",
+  held: "Held for approval: a second administrator must approve this change before it applies.",
+  approved: "Change approved and applied.",
+  rejected: "Change rejected.",
+  withdrawn: "Request withdrawn.",
+  deleted: "Profile deleted.",
 };
