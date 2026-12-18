@@ -42,6 +42,11 @@ describe("release pipeline", () => {
     expect(one).not.toContain("${{ secrets.");
   });
 
+  it("pins the vulnerability scanner by commit: the tag it used to name did not exist and broke the job at setup", () => {
+    expect(raw).toMatch(/aquasecurity\/trivy-action@[a-f0-9]{40}\b/);
+    expect(raw).not.toMatch(/aquasecurity\/trivy-action@\d/);
+  });
+
   it("installs helm in the verify job, so the chart is rendered by the tests and not skipped", () => {
     const names = steps("verify").map((s) => String(s["uses"] ?? ""));
     expect(names.some((u) => u.startsWith("azure/setup-helm"))).toBe(true);
