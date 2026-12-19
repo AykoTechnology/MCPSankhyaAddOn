@@ -11,14 +11,22 @@ vez que o chart toca um cluster.
 
 ## 0. Pontos que travam, a resolver antes
 
-1. **URL `https` do ERP.** O chart fixa `MCP_ENV=prd`, e o data plane **recusa `http`** fora de `dev`
-   (`src/config/env.ts`). O ERP dos testes anteriores foi acessado por `http://…:8180`. Sem um endereço `https`
-   (certificado confiável para os pods) o `/mcp` não sobe. A saída correta é um `https` no Wildfly ou um proxy
-   TLS na frente do ERP, **não** afrouxar a regra no código: a senha do usuário técnico e a `x-api-key` trafegam nessa rota.
-2. **Registro do app no Entra para a UI.** O Deployment `mcp-sankhya-admin` sempre é criado e lê
-   `ADMIN_OIDC_CLIENT_ID`, `ADMIN_OIDC_CLIENT_SECRET`, `ADMIN_PUBLIC_URL` e `ADMIN_OIDS`/`ADMIN_GROUP_IDS`. Sem o app,
-   a UI **(a verificar)** pode subir com valores provisórios, mas ninguém consegue entrar. Nesse caso a gestão
-   (usuário, perfil, atribuição, token) é feita pela CLI, como no passo 6.
+1. **URL `https` do ERP (proxy reverso): existe.** O data plane recusa `http` fora de `dev`, por isso o `https` é
+   obrigatório. Três conferências antes de instalar:
+   - **Certificado:** se for de uma CA pública, nada a fazer. Se for de uma **CA interna**, o chart **ainda não confia nela**:
+     `NODE_EXTRA_CA_CERTS` aponta só para a CA do PostgreSQL do próprio chart (`/etc/postgres-ca/ca.crt`, e o Node lê um
+     único arquivo). Nesse caso o `/mcp` falha com erro de certificado e é preciso uma mudança no chart antes de instalar.
+   - **Caminho:** o código monta a URL com `new URL("/mge/service.sbr", base)`, que **descarta qualquer prefixo** da URL
+     base. Se o proxy publica o ERP sob um prefixo (`https://host/sankhya/`), informe os caminhos completos em
+     `mcp.extraConfig`: `SANKHYA_LOGIN_PATH` e `SANKHYA_ADDON_PATH`.
+   - **Rede:** em `networkPolicy.mcp.erp`, o `cidr` e a `port` são os **do proxy reverso** (normalmente `/32` e 443), não os do Wildfly.
+2. **App do Entra para a UI: existe.** Faltam, para preencher `admin-secrets` e os valores: o tenant GUID, o client id e o
+   segredo do app, o `issuer` (`https://login.microsoftonline.com/<tenant>/v2.0`) e o `ADMIN_OIDS`/`ADMIN_GROUP_IDS`
+   de quem administra. O app precisa do *redirect URI* `<ADMIN_PUBLIC_URL>/auth/callback` (tipo Web). Fora de `dev`, a
+   **`ADMIN_PUBLIC_URL` tem de ser `https`**, e o chart **não cria Ingress**: a UI só é alcançável por um `https` que a
+   plataforma publica por fora do chart (Ingress ou gateway interno, com certificado e nome próprios), e o namespace de quem
+   a acessa precisa do rótulo `mcp-sankhya/admin-access=true`. `kubectl port-forward` serve ao `/mcp`, mas **não** ao
+   login da UI (daria `http://localhost`, que a configuração recusa). Sem esse `https`, a gestão é só pela CLI (passo 6).
 3. **Usuário técnico do Sankhya somente leitura.** Use o definitivo; se não existir ainda, registre por escrito qual
    usuário foi usado e troque-o antes de ampliar o uso.
 4. **Valores reais (IP do ERP, proxy de saída) fora do repositório.** O repositório é público. Mantenha o arquivo de
