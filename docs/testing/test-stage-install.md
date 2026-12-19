@@ -5,6 +5,9 @@ quem tem `kubectl` e `helm`, sem o ARC. Serve à etapa de testes de ambiente e i
 [15 – Checklist de go-live](../blueprint/15-checklist-go-live.md) (sem backup do PostgreSQL, só com usuários de
 teste). O `deploy.yml` com ARC fica para depois: ele exige o `values-prd.yaml` sem `REPLACE-*` dentro do repositório.
 
+**Comandos prontos:** a sequência completa, do zero, com nomes sugeridos e o arquivo de valores gerado de variáveis, está em
+[test-stage-commands.md](test-stage-commands.md); este roteiro explica o que cada passo significa.
+
 **Estado:** nunca foi executado num cluster. Os comandos vêm do README do chart, do `deploy/arc/README.md` e da CLI;
 o que não foi verificado está marcado com **(a verificar)**. Se um passo falhar, registre o erro: esta é a primeira
 vez que o chart toca um cluster.

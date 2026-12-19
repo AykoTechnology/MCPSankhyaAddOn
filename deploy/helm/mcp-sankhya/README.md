@@ -43,7 +43,7 @@ Se o certificado do ERP (ou do proxy reverso na frente dele) vem de uma CA inter
 **público** da CA (raiz e intermediárias, em PEM) na chave `ca.crt` e informe o nome em `mcp.erpCa.configMapName`. O chart o
 monta em `/etc/erp-ca` e define `SANKHYA_CA_FILE`; o `/mcp` passa a confiar nela **só** na conexão com o ERP, somada às CAs
 públicas. Não use `NODE_EXTRA_CA_CERTS` para isso (ele é da CA do PostgreSQL do chart). Um arquivo vazio, com chave privada
-ou vencido impede o processo de subir. A UI não recebe esse volume. Veja `docs/testing/test-stage-install.md`.
+ou vencido impede o processo de subir. A UI não recebe esse volume. Veja `docs/testing/test-stage-install.md`. Para gerar o arquivo de valores de uma instalação de teste a partir de variáveis (sem credenciais, fora do repositório), use `node scripts/k8s/render-test-values.mjs <arquivo>`; a sequência está em `docs/testing/test-stage-commands.md`.
 
 ## Valores
 - `values.yaml`: padrões **sem** dados do ambiente; campos vazios fazem o chart recusar renderizar.
