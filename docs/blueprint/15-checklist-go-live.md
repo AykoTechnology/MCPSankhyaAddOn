@@ -14,6 +14,8 @@ Decisão de 2026-12-18: a **primeira subida em produção é uma etapa de testes
 do PostgreSQL. O backup ([16](16-plano-backup-postgresql.md)) fica **pendente e sem bloqueio nessa etapa**, e **volta a
 ser bloqueador** da etapa seguinte. A seção 0 vale para as duas; a seção 0.1 só para a etapa de uso real.
 
+**Como instalar:** o passo a passo manual (sem ARC) está em [`docs/testing/test-stage-install.md`](../testing/test-stage-install.md). Nele, dois pontos travam antes de tudo: o ERP precisa de URL **`https`** (o `/mcp` recusa `http` fora de dev) e a UI precisa do registro do app no Entra para alguém conseguir entrar.
+
 **Condições para rodar a etapa de testes sem backup** (todas precisam ser verdadeiras; se uma deixar de ser, o backup passa a bloquear):
 
 - O banco guarda só **política de acesso e identidade local** (perfis, atribuições, tokens, auditoria administrativa). Não guarda dado do ERP nem a trilha de chamadas.

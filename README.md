@@ -84,6 +84,7 @@ Teste manual com o MCP Inspector: `npx @modelcontextprotocol/inspector` e aponte
 | [Runbooks](docs/runbooks/README.md) | Operação: ERP fora, credenciais, revogação, kill switch, LGPD, add-on, deploy |
 | [Cenário E2E e evidências](docs/testing/e2e-scenario.md) | Teste contra o Sankhya real (Dev/Quality), imagem e coleta de evidências |
 | [Roteiro em produção](docs/testing/production-run.md) | Validação do contrato contra o ERP de produção, sem gravar dado de negócio |
+| [Subida da etapa de testes](docs/testing/test-stage-install.md) | Instalação manual do chart num cluster interno (sem ARC), usuário, perfil e token pela CLI, e a verificação |
 | [Avaliações com modelo](docs/testing/evals.md) | Conjunto de evals (`evals/wave1.json`) e como executá-lo |
 | [Prompt de execução E2E](prompts/e2e-evidence.md) | Prompt para Claude CLI / Antigravity executar o cenário localmente |
 | [ADRs](docs/adr/) | Decisões de arquitetura registradas |

@@ -1,0 +1,149 @@
+# Subida da etapa de testes em produção (instalação manual com Helm)
+
+Roteiro para a **primeira instalação** do chart `deploy/helm/mcp-sankhya` num cluster interno, feita **à mão** por
+quem tem `kubectl` e `helm`, sem o ARC. Serve à etapa de testes de ambiente e integração descrita em
+[15 – Checklist de go-live](../blueprint/15-checklist-go-live.md) (sem backup do PostgreSQL, só com usuários de
+teste). O `deploy.yml` com ARC fica para depois: ele exige o `values-prd.yaml` sem `REPLACE-*` dentro do repositório.
+
+**Estado:** nunca foi executado num cluster. Os comandos vêm do README do chart, do `deploy/arc/README.md` e da CLI;
+o que não foi verificado está marcado com **(a verificar)**. Se um passo falhar, registre o erro: esta é a primeira
+vez que o chart toca um cluster.
+
+## 0. Pontos que travam, a resolver antes
+
+1. **URL `https` do ERP.** O chart fixa `MCP_ENV=prd`, e o data plane **recusa `http`** fora de `dev`
+   (`src/config/env.ts`). O ERP dos testes anteriores foi acessado por `http://…:8180`. Sem um endereço `https`
+   (certificado confiável para os pods) o `/mcp` não sobe. A saída correta é um `https` no Wildfly ou um proxy
+   TLS na frente do ERP, **não** afrouxar a regra no código: a senha do usuário técnico e a `x-api-key` trafegam nessa rota.
+2. **Registro do app no Entra para a UI.** O Deployment `mcp-sankhya-admin` sempre é criado e lê
+   `ADMIN_OIDC_CLIENT_ID`, `ADMIN_OIDC_CLIENT_SECRET`, `ADMIN_PUBLIC_URL` e `ADMIN_OIDS`/`ADMIN_GROUP_IDS`. Sem o app,
+   a UI **(a verificar)** pode subir com valores provisórios, mas ninguém consegue entrar. Nesse caso a gestão
+   (usuário, perfil, atribuição, token) é feita pela CLI, como no passo 6.
+3. **Usuário técnico do Sankhya somente leitura.** Use o definitivo; se não existir ainda, registre por escrito qual
+   usuário foi usado e troque-o antes de ampliar o uso.
+4. **Valores reais (IP do ERP, proxy de saída) fora do repositório.** O repositório é público. Mantenha o arquivo de
+   valores desta instalação numa pasta privada e não o faça PR.
+
+## 1. Imagens (publicadas e conferidas)
+
+Publicadas no GHCR pelo `release` da `main` em `0deb576` (execução 50411686377). Os digests abaixo foram resolvidos
+direto no registry, **de forma anônima** (os dois pacotes estão públicos, e as tags `sha256-<digest>.sig` das duas
+assinaturas existem):
+
+| Imagem | Digest |
+|---|---|
+| `ghcr.io/aykotechnology/mcpsankhyaaddon/mcp` | `sha256:eb096e8b3339cf97c7f368f1a5adf7eb2d772273b9eb0f861bbe4ebaefa46484` |
+| `ghcr.io/aykotechnology/mcpsankhyaaddon/admin` | `sha256:0b93fac21fca3485728f349d3af23cf8e4090d1c6e8b394026be16eaff9efdcd` |
+
+A existência da assinatura não é a verificação dela. Verifique **na sua máquina** antes de instalar:
+
+```bash
+for img in mcp admin; do
+  cosign verify "ghcr.io/aykotechnology/mcpsankhyaaddon/$img@<digest-de-cima>" \
+    --certificate-identity-regexp '^https://github.com/AykoTechnology/MCPSankhyaAddOn/' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null && echo "$img ok"
+done
+```
+
+Se o repositório de pacotes for público, os pods puxam sem `imagePullSecrets`. O cluster precisa alcançar `ghcr.io`
+(você confirmou que alcança).
+
+## 2. Namespace
+
+```bash
+kubectl apply -f deploy/arc/namespace.yaml     # Pod Security "restricted"; release e namespace são mcp-sankhya
+```
+
+## 3. Secrets (à mão, fora do repositório)
+
+Dois arquivos `.env` numa pasta privada, `chmod 600`, apagados depois. Chaves em
+[`deploy/helm/mcp-sankhya/README.md`](../../deploy/helm/mcp-sankhya/README.md). **Nunca** coloque `DATABASE_URL`
+neles: o chart gera as senhas do banco.
+
+```bash
+openssl rand -hex 32        # um valor novo para AUDIT_HMAC_KEY; guarde-o, ele não deve mudar entre reinícios
+node scripts/k8s/check-secret-env.mjs --chart mcp   /seguro/mcp.env     # imprime só nomes de chave
+node scripts/k8s/check-secret-env.mjs --chart admin /seguro/admin.env
+kubectl -n mcp-sankhya create secret generic mcp-secrets   --from-env-file=/seguro/mcp.env   --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n mcp-sankhya create secret generic admin-secrets --from-env-file=/seguro/admin.env --dry-run=client -o yaml | kubectl apply -f -
+shred -u /seguro/mcp.env /seguro/admin.env
+```
+
+## 4. Valores desta instalação
+
+Copie `deploy/helm/mcp-sankhya/values-prd.yaml` para um arquivo **fora do repositório** e troque cada `REPLACE-*`:
+
+- `mcp.sankhyaBaseUrl`: o `https` do ERP (ponto 1);
+- `networkPolicy.mcp.erp.cidr` e `.port`: o IP e a porta do ERP que os pods alcançam (a regra de rede só vale se a CNI
+  aplicar `NetworkPolicy`);
+- `admin.publicUrl`, `admin.oidc.issuer` e `admin.oidc.tenantId`: do app do Entra (ponto 2);
+- `networkPolicy.admin.graphEgress`: o proxy de saída da UI até o Entra, se houver;
+- `rbac.secretOperators.groups`: o grupo da plataforma que pode girar Secrets.
+
+## 5. Instalar (primeira vez: sem `--wait`)
+
+```bash
+helm upgrade --install mcp-sankhya deploy/helm/mcp-sankhya -n mcp-sankhya -f /seguro/values-teste.yaml \
+  --set mcp.image.digest=sha256:eb096e8b3339cf97c7f368f1a5adf7eb2d772273b9eb0f861bbe4ebaefa46484 \
+  --set admin.image.digest=sha256:0b93fac21fca3485728f349d3af23cf8e4090d1c6e8b394026be16eaff9efdcd
+kubectl -n mcp-sankhya rollout status deploy/mcp-sankhya deploy/mcp-sankhya-admin
+```
+
+Os pods **reiniciam algumas vezes** até os hooks `db-provision` e `release` criarem os papéis e o esquema; isso é
+esperado. Se um Job falhar, ele fica no namespace: `kubectl -n mcp-sankhya logs job/mcp-sankhya-release`.
+Pontos que são suposição até este passo **(a verificar)**: uid 999 e raiz somente leitura do PostgreSQL, `hostssl` e o
+certificado, a ordem dos hooks.
+
+## 6. Primeiro usuário, perfil e token (pela CLI, sem a UI)
+
+Os comandos rodam no pod da UI, que tem o `DATABASE_URL` do login `admin_app`. O token é impresso **uma vez**:
+guarde-o num cofre de senhas, nunca num arquivo do repositório, chat ou ticket.
+
+```bash
+ADM="kubectl -n mcp-sankhya exec -i deploy/mcp-sankhya-admin -- node dist/cli/admin.js"
+$ADM user-add --tenant <tenant-guid> --oid <oid-do-usuario> --upn <upn> --name "<nome>"      # imprime o id
+echo '[{"tool":"sankhya_product_get","fields":["codProd","description"],"maxRecords":5}]' \
+  | $ADM profile-save --name teste-produto --file /dev/stdin                                  # (a verificar: leitura do stdin)
+$ADM assign --profile teste-produto --user <id-do-usuario>
+$ADM token-create --user <id-do-usuario> --label "teste de integração" --days 30
+```
+
+O perfil só pode escolher colunas que a tool declara; as demais tools começam negadas. Anote os comandos de
+`profile-save` e `assign` (sem o token) para reproduzir os perfis se o volume for perdido.
+
+## 7. Verificar
+
+```bash
+kubectl -n mcp-sankhya port-forward svc/mcp-sankhya 18080:80 &     # loopback sempre é aceito no Host
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/healthz          # 200
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/readyz           # 200 só com o login do ERP funcionando
+curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:18080/mcp      # 401, sem token
+```
+
+Com o token do passo 6, liste as tools e consulte um código real de produto com um cliente MCP (por exemplo o MCP
+Inspector em modo CLI; confira as opções no `--help` da versão que usar). Esperado: só as tools e colunas do perfil;
+`tools/list` sem as demais.
+
+| Conferir | Esperado |
+|---|---|
+| `readyz` | 200; 503 aponta o login do ERP (veja `kubectl logs`, mensagem `sankhya login failed`) |
+| `/mcp` sem token | 401 com `WWW-Authenticate: Bearer realm="mcp-sankhya"` |
+| Produto real | resposta igual à do add-on, só com os campos do perfil |
+| Fora do perfil | a tool não aparece e a chamada é recusada |
+| Auditoria | uma linha `"stream":"audit"` por chamada, sem valor de filtro nem token (`kubectl logs deploy/mcp-sankhya \| grep '"stream":"audit"'`) |
+| Rede | um pod sem permissão não alcança o banco; a UI não alcança o ERP |
+| Segredos | nenhum `Secret` nos manifests renderizados do Git; `mcp-secrets` sem `DATABASE_URL` |
+
+## 8. Desfazer e desligar
+
+- Uma tool: `MCP_DISABLED_TOOLS` em `mcp.extraConfig` e `helm upgrade` (runbook [04](../runbooks/04-desligar-uma-tool.md)).
+- Um usuário ou token: `user-disable` e `token-revoke` (runbook [03](../runbooks/03-revogacao-de-acesso.md)).
+- Voltar a versão: `helm rollback mcp-sankhya <revisão> -n mcp-sankhya` (as migrações são só de acréscimo e **não** são desfeitas).
+- Remover tudo: `helm uninstall mcp-sankhya -n mcp-sankhya`. Os Secrets do banco e o **volume ficam** (de propósito); para
+  apagar de vez, remova o PVC e esses Secrets à mão. **Sem backup, apagar o PVC apaga perfis, atribuições e tokens.**
+
+## 9. O que esta etapa não prova
+
+Backup e restauração; carga (p95 ≤ 2,5 s); a UI com o login real do Entra; a sincronização do Entra; o `deploy.yml` e o
+ARC; o comportamento com mais de uma réplica (limites e cache são por réplica); o `cosign verify` dentro do cluster.
+Registre o resultado de cada passo (sem token, senha ou valor de filtro) para fechar a seção 3 do checklist.
