@@ -38,6 +38,13 @@ node scripts/k8s/check-secret-env.mjs --chart admin /seguro/admin.env
 kubectl -n mcp-sankhya create secret generic admin-secrets --from-env-file=/seguro/admin.env --dry-run=client -o yaml | kubectl apply -f -
 ```
 
+## CA interna do ERP (AD CS)
+Se o certificado do ERP (ou do proxy reverso na frente dele) vem de uma CA interna, crie à mão um ConfigMap com o certificado
+**público** da CA (raiz e intermediárias, em PEM) na chave `ca.crt` e informe o nome em `mcp.erpCa.configMapName`. O chart o
+monta em `/etc/erp-ca` e define `SANKHYA_CA_FILE`; o `/mcp` passa a confiar nela **só** na conexão com o ERP, somada às CAs
+públicas. Não use `NODE_EXTRA_CA_CERTS` para isso (ele é da CA do PostgreSQL do chart). Um arquivo vazio, com chave privada
+ou vencido impede o processo de subir. A UI não recebe esse volume. Veja `docs/testing/test-stage-install.md`.
+
 ## Valores
 - `values.yaml`: padrões **sem** dados do ambiente; campos vazios fazem o chart recusar renderizar.
 - `values-prd.yaml`: produção, com `REPLACE-*` a preencher por PR revisado. **Sem digest**: o workflow passa os dois com `--set`.

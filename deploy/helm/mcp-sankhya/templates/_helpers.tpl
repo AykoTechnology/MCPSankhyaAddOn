@@ -49,6 +49,25 @@ imagePullSecrets:
 - { name: db-ca, mountPath: /etc/postgres-ca, readOnly: true }
 {{- end }}
 {{- end -}}
+{{/* Internal CA for the ERP only (SANKHYA_CA_FILE); the database CA keeps NODE_EXTRA_CA_CERTS to itself. */}}
+{{- define "mcp.erpCaVolume" -}}
+{{- if .Values.mcp.erpCa.configMapName }}
+- name: erp-ca
+  configMap:
+    name: {{ .Values.mcp.erpCa.configMapName | quote }}
+    items: [{ key: ca.crt, path: ca.crt }]
+{{- end }}
+{{- end -}}
+{{- define "mcp.erpCaMount" -}}
+{{- if .Values.mcp.erpCa.configMapName }}
+- { name: erp-ca, mountPath: /etc/erp-ca, readOnly: true }
+{{- end }}
+{{- end -}}
+{{- define "mcp.erpCaEnv" -}}
+{{- if .Values.mcp.erpCa.configMapName }}
+- { name: SANKHYA_CA_FILE, value: /etc/erp-ca/ca.crt }
+{{- end }}
+{{- end -}}
 {{- define "mcp.dbCaEnv" -}}
 {{- if include "mcp.dbCaSecret" . }}
 - { name: NODE_EXTRA_CA_CERTS, value: /etc/postgres-ca/ca.crt }

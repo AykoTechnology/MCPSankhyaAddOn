@@ -23,6 +23,8 @@ const schema = z.object({
 
   SANKHYA_BASE_URL: z.url(),
   SANKHYA_ALLOW_INSECURE_HTTP: bool,
+  /** PEM file with the internal CA(s) that signed the ERP certificate (public certificates only). */
+  SANKHYA_CA_FILE: z.string().min(1).optional(),
   SANKHYA_LOGIN_PATH: z.string().startsWith("/").default("/mge/service.sbr"),
   SANKHYA_ADDON_PATH: z.string().startsWith("/").default("/aykoconnect/service.sbr"),
   SANKHYA_CONNECT_TIMEOUT_MS: z.coerce.number().int().positive().default(2000),
@@ -79,6 +81,7 @@ export interface AppConfig {
     breakerFailures: number;
     breakerResetMs: number;
     baseUrl: URL;
+    caFile: string | undefined;
     loginPath: string;
     addonPath: string;
     connectTimeoutMs: number;
@@ -115,6 +118,10 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
         "SANKHYA_BASE_URL must use https. Plain http is only accepted with MCP_ENV=dev and SANKHYA_ALLOW_INSECURE_HTTP=true.",
       );
     }
+  }
+
+  if (e.SANKHYA_CA_FILE !== undefined && !e.SANKHYA_CA_FILE.startsWith("/")) {
+    throw new Error("SANKHYA_CA_FILE must be an absolute path.");
   }
 
   if (e.MCP_ENV !== "dev") {
@@ -158,6 +165,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
       breakerFailures: e.SANKHYA_BREAKER_FAILURES,
       breakerResetMs: e.SANKHYA_BREAKER_RESET_MS,
       baseUrl,
+      caFile: e.SANKHYA_CA_FILE,
       loginPath: e.SANKHYA_LOGIN_PATH,
       addonPath: e.SANKHYA_ADDON_PATH,
       connectTimeoutMs: e.SANKHYA_CONNECT_TIMEOUT_MS,

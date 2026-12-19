@@ -1,13 +1,18 @@
 import { Agent, type Dispatcher, request } from "undici";
 import { ToolError } from "./errors.js";
+import { erpTrustStore, loadExtraCa } from "./trust.js";
 import { assertBrokerSuccess } from "./envelope.js";
 import type { AppConfig } from "../config/env.js";
 
 export function createDispatcher(config: AppConfig): Agent {
+  // An internal CA is trusted for the ERP connection only, on top of the public roots. An unreadable,
+  // expired or key-carrying file stops the process: falling back to "no extra CA" would only move the
+  // failure to the first call, and nothing here ever turns certificate verification off.
+  const ca = config.sankhya.caFile ? erpTrustStore(loadExtraCa(config.sankhya.caFile)) : undefined;
   return new Agent({
     connections: 16,
     keepAliveTimeout: 30_000,
-    connect: { timeout: config.sankhya.connectTimeoutMs },
+    connect: { timeout: config.sankhya.connectTimeoutMs, ...(ca ? { ca } : {}) },
     headersTimeout: config.sankhya.timeoutMs,
     bodyTimeout: config.sankhya.timeoutMs,
   });

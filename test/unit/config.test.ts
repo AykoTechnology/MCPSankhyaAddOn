@@ -83,7 +83,15 @@ describe("production template (config/.env.production.example)", () => {
     const source = readFileSync("src/config/env.ts", "utf8");
     const known = [...source.matchAll(/^\s{2}([A-Z][A-Z0-9_]+):\s*z\./gm)].map((m) => m[1] ?? "");
     const devOnly = new Set(["MCP_DEV_TOKEN", "SANKHYA_ALLOW_INSECURE_HTTP"]);
-    const missing = known.filter((k) => !devOnly.has(k) && !assigned.has(k));
+    // Optional and left unset on purpose: a path assigned here would stop the process where the file is absent.
+    // They must still be written down in the template, as a comment.
+    const commentedOnly = new Set(["SANKHYA_CA_FILE"]);
+    const template = readFileSync("config/.env.production.example", "utf8");
+    const missing = known.filter(
+      (k) =>
+        !devOnly.has(k) &&
+        (commentedOnly.has(k) ? !new RegExp(`^# ${k}=`, "m").test(template) : !assigned.has(k)),
+    );
     expect(missing).toEqual([]);
   });
 

@@ -11,14 +11,36 @@ vez que o chart toca um cluster.
 
 ## 0. Pontos que travam, a resolver antes
 
-1. **URL `https` do ERP.** O chart fixa `MCP_ENV=prd`, e o data plane **recusa `http`** fora de `dev`
-   (`src/config/env.ts`). O ERP dos testes anteriores foi acessado por `http://…:8180`. Sem um endereço `https`
-   (certificado confiável para os pods) o `/mcp` não sobe. A saída correta é um `https` no Wildfly ou um proxy
-   TLS na frente do ERP, **não** afrouxar a regra no código: a senha do usuário técnico e a `x-api-key` trafegam nessa rota.
-2. **Registro do app no Entra para a UI.** O Deployment `mcp-sankhya-admin` sempre é criado e lê
-   `ADMIN_OIDC_CLIENT_ID`, `ADMIN_OIDC_CLIENT_SECRET`, `ADMIN_PUBLIC_URL` e `ADMIN_OIDS`/`ADMIN_GROUP_IDS`. Sem o app,
-   a UI **(a verificar)** pode subir com valores provisórios, mas ninguém consegue entrar. Nesse caso a gestão
-   (usuário, perfil, atribuição, token) é feita pela CLI, como no passo 6.
+1. **URL `https` do ERP (proxy reverso): existe.** O data plane recusa `http` fora de `dev`, por isso o `https` é
+   obrigatório. Três conferências antes de instalar:
+   - **Certificado (AD CS, wildcard `*.app.ayko.local`):** o `/mcp` confia nele **só para a conexão com o ERP**, além das CAs
+     públicas, por `mcp.erpCa.configMapName` (variável `SANKHYA_CA_FILE` no pod; um arquivo com chave privada, vazio, ilegível
+     ou vencido faz o processo **não subir**, de propósito). Passos:
+     1. Exporte a **CA raiz** (e as **intermediárias**, se houver) em *Base-64 X.509 (.CER)*: no console de certificados de uma
+        máquina do domínio, ou `certutil -ca.cert raiz.cer` no servidor da CA. **Só certificados públicos: nunca a chave.**
+     2. Junte-os num `ca.crt` em PEM (`-----BEGIN CERTIFICATE-----`), raiz e intermediárias.
+     3. Crie o ConfigMap **antes** do `helm install` (sem ele o pod fica em `ContainerCreating`):
+        `kubectl -n mcp-sankhya create configmap erp-ca --from-file=ca.crt=/seguro/ca.crt`
+     4. No arquivo de valores: `mcp.erpCa.configMapName: erp-ca` e `mcp.sankhyaBaseUrl: https://<nome>.app.ayko.local`.
+     O nome na URL precisa estar coberto pelo wildcard (`erp.app.ayko.local` sim; `a.b.app.ayko.local` não) e **não pode ser
+     o IP**. O certificado precisa estar dentro da validade; troque o ConfigMap quando a CA for renovada. O processo lê o arquivo **só na
+     partida**: depois da troca, `kubectl -n mcp-sankhya rollout restart deploy/mcp-sankhya`.
+   - **DNS `.local` dentro do cluster:** o CoreDNS só resolve `*.app.ayko.local` se tiver um `forward` para o DNS do AD
+     para essa zona (e `.local` também é usado por mDNS em algumas imagens). Teste **antes** de instalar, de um pod fora do
+     namespace `mcp-sankhya` (nele a `NetworkPolicy` nega a saída), com qualquer imagem que tenha `openssl` ou `curl`:
+     `openssl s_client -connect erp.app.ayko.local:443 -servername erp.app.ayko.local -CAfile ca.crt </dev/null`
+     e confira `Verify return code: 0 (ok)`. Se o nome não resolver, ajuste o CoreDNS (plataforma) ou use um nome público.
+   - **Caminho:** o código monta a URL com `new URL("/mge/service.sbr", base)`, que **descarta qualquer prefixo** da URL
+     base. Se o proxy publica o ERP sob um prefixo (`https://host/sankhya/`), informe os caminhos completos em
+     `mcp.extraConfig`: `SANKHYA_LOGIN_PATH` e `SANKHYA_ADDON_PATH`.
+   - **Rede:** em `networkPolicy.mcp.erp`, o `cidr` e a `port` são os **do proxy reverso** (normalmente `/32` e 443), não os do Wildfly.
+2. **App do Entra para a UI: existe.** Faltam, para preencher `admin-secrets` e os valores: o tenant GUID, o client id e o
+   segredo do app, o `issuer` (`https://login.microsoftonline.com/<tenant>/v2.0`) e o `ADMIN_OIDS`/`ADMIN_GROUP_IDS`
+   de quem administra. O app precisa do *redirect URI* `<ADMIN_PUBLIC_URL>/auth/callback` (tipo Web). Fora de `dev`, a
+   **`ADMIN_PUBLIC_URL` tem de ser `https`**, e o chart **não cria Ingress**: a UI só é alcançável por um `https` que a
+   plataforma publica por fora do chart (Ingress ou gateway interno, com certificado e nome próprios), e o namespace de quem
+   a acessa precisa do rótulo `mcp-sankhya/admin-access=true`. `kubectl port-forward` serve ao `/mcp`, mas **não** ao
+   login da UI (daria `http://localhost`, que a configuração recusa). Sem esse `https`, a gestão é só pela CLI (passo 6).
 3. **Usuário técnico do Sankhya somente leitura.** Use o definitivo; se não existir ainda, registre por escrito qual
    usuário foi usado e troque-o antes de ampliar o uso.
 4. **Valores reais (IP do ERP, proxy de saída) fora do repositório.** O repositório é público. Mantenha o arquivo de

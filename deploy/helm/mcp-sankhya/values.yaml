@@ -16,6 +16,11 @@ mcp:
     repository: aykotechnology/mcpsankhyaaddon/mcp
     digest: "" # sha256:<64 hex>, always set by the deploy workflow; a tag is not accepted
   sankhyaBaseUrl: "" # https only (the data plane refuses http outside dev)
+  # Internal CA for the ERP certificate (for example AD CS). Name of a ConfigMap you create by hand with the
+  # PUBLIC certificate(s) in the key ca.crt (root plus any intermediate). It is trusted for the ERP connection
+  # only, on top of the public roots. Empty = public CAs only.
+  erpCa:
+    configMapName: ""
   # Names clients and probes use to reach the Service; anything else is refused (DNS-rebinding guard).
   allowedHosts:
     - mcp-sankhya.mcp-sankhya.svc.cluster.local
