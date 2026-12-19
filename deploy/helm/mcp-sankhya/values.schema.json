@@ -28,6 +28,16 @@
           }
         },
         "sankhyaBaseUrl": { "type": "string" },
+        "erpCa": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "configMapName": {
+              "type": "string",
+              "pattern": "^$|^[a-z0-9]([-a-z0-9]{0,251}[a-z0-9])?$"
+            }
+          }
+        },
         "allowedHosts": {
           "type": "array",
           "minItems": 1,

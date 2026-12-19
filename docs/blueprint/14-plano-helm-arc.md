@@ -336,6 +336,15 @@ validado em produção. Os testes comparam o `securityContext`, as sondas e os r
 - **Custo operacional novo:** o PostgreSQL deixa de ser infraestrutura de um DBA e passa a ser responsabilidade
   desta equipe (volume, atualização de versão menor, backup).
 
+### 7.3.1. CA interna para o ERP (decisão de 2026-12-19)
+
+O ERP fica atrás de um proxy reverso com certificado wildcard emitido pelo AD CS. O `/mcp` confia nessa CA **só para a
+conexão com o ERP** (`SANKHYA_CA_FILE`, um `ConfigMap` feito à mão com a chave `ca.crt`, montado por
+`mcp.erpCa.configMapName`), e **nunca** desliga a verificação do certificado. Decisão: isso em vez de ampliar
+`NODE_EXTRA_CA_CERTS`, que vale para o processo inteiro (Postgres, OTLP) e já aponta para a CA do banco do chart (o Node lê um
+único arquivo). O arquivo é validado na partida (certificados públicos, não vencidos, no máximo 10); falha de leitura
+derruba o processo em vez de cair para "sem CA extra".
+
 ### 7.4. Pendências (nada disso foi feito nem verificado)
 
 - **Backup do PostgreSQL: pendente, sem bloqueio na etapa de testes em produção; bloqueia o uso real.** O chart não faz

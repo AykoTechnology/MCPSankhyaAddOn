@@ -13,9 +13,23 @@ vez que o chart toca um cluster.
 
 1. **URL `https` do ERP (proxy reverso): existe.** O data plane recusa `http` fora de `dev`, por isso o `https` é
    obrigatório. Três conferências antes de instalar:
-   - **Certificado:** se for de uma CA pública, nada a fazer. Se for de uma **CA interna**, o chart **ainda não confia nela**:
-     `NODE_EXTRA_CA_CERTS` aponta só para a CA do PostgreSQL do próprio chart (`/etc/postgres-ca/ca.crt`, e o Node lê um
-     único arquivo). Nesse caso o `/mcp` falha com erro de certificado e é preciso uma mudança no chart antes de instalar.
+   - **Certificado (AD CS, wildcard `*.app.ayko.local`):** o `/mcp` confia nele **só para a conexão com o ERP**, além das CAs
+     públicas, por `mcp.erpCa.configMapName` (variável `SANKHYA_CA_FILE` no pod; um arquivo com chave privada, vazio, ilegível
+     ou vencido faz o processo **não subir**, de propósito). Passos:
+     1. Exporte a **CA raiz** (e as **intermediárias**, se houver) em *Base-64 X.509 (.CER)*: no console de certificados de uma
+        máquina do domínio, ou `certutil -ca.cert raiz.cer` no servidor da CA. **Só certificados públicos: nunca a chave.**
+     2. Junte-os num `ca.crt` em PEM (`-----BEGIN CERTIFICATE-----`), raiz e intermediárias.
+     3. Crie o ConfigMap **antes** do `helm install` (sem ele o pod fica em `ContainerCreating`):
+        `kubectl -n mcp-sankhya create configmap erp-ca --from-file=ca.crt=/seguro/ca.crt`
+     4. No arquivo de valores: `mcp.erpCa.configMapName: erp-ca` e `mcp.sankhyaBaseUrl: https://<nome>.app.ayko.local`.
+     O nome na URL precisa estar coberto pelo wildcard (`erp.app.ayko.local` sim; `a.b.app.ayko.local` não) e **não pode ser
+     o IP**. O certificado precisa estar dentro da validade; troque o ConfigMap quando a CA for renovada. O processo lê o arquivo **só na
+     partida**: depois da troca, `kubectl -n mcp-sankhya rollout restart deploy/mcp-sankhya`.
+   - **DNS `.local` dentro do cluster:** o CoreDNS só resolve `*.app.ayko.local` se tiver um `forward` para o DNS do AD
+     para essa zona (e `.local` também é usado por mDNS em algumas imagens). Teste **antes** de instalar, de um pod fora do
+     namespace `mcp-sankhya` (nele a `NetworkPolicy` nega a saída), com qualquer imagem que tenha `openssl` ou `curl`:
+     `openssl s_client -connect erp.app.ayko.local:443 -servername erp.app.ayko.local -CAfile ca.crt </dev/null`
+     e confira `Verify return code: 0 (ok)`. Se o nome não resolver, ajuste o CoreDNS (plataforma) ou use um nome público.
    - **Caminho:** o código monta a URL com `new URL("/mge/service.sbr", base)`, que **descarta qualquer prefixo** da URL
      base. Se o proxy publica o ERP sob um prefixo (`https://host/sankhya/`), informe os caminhos completos em
      `mcp.extraConfig`: `SANKHYA_LOGIN_PATH` e `SANKHYA_ADDON_PATH`.

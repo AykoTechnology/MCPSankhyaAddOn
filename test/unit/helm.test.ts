@@ -150,6 +150,52 @@ describe.runIf(helmAvailable())("Helm chart (rendered with helm template)", () =
       spec: d["spec"].template.spec as Doc,
     }));
 
+  describe("internal CA for the ERP (mcp.erpCa.configMapName)", () => {
+    const mcp = (d: Doc[]): Doc =>
+      d.find((x) => x["kind"] === "Deployment" && x["metadata"].name === "mcp-sankhya")!["spec"]
+        .template.spec;
+    const envOf = (spec: Doc): Record<string, string> =>
+      Object.fromEntries(spec["containers"][0].env.map((e: Doc) => [e["name"], e["value"]]));
+
+    it("mounts nothing and sets no SANKHYA_CA_FILE by default (public CAs only)", () => {
+      const spec = mcp(docs);
+      expect(envOf(spec)["SANKHYA_CA_FILE"]).toBeUndefined();
+      expect(spec["volumes"].map((v: Doc) => v["name"])).not.toContain("erp-ca");
+    });
+
+    it("mounts the hand-made ConfigMap read-only and points SANKHYA_CA_FILE at it", () => {
+      const spec = mcp(render(["--set", "mcp.erpCa.configMapName=erp-ca"]));
+      const vol = spec["volumes"].find((v: Doc) => v["name"] === "erp-ca");
+      expect(vol.configMap).toEqual({ name: "erp-ca", items: [{ key: "ca.crt", path: "ca.crt" }] });
+      const mount = spec["containers"][0].volumeMounts.find((m: Doc) => m["name"] === "erp-ca");
+      expect(mount).toMatchObject({ mountPath: "/etc/erp-ca", readOnly: true });
+      expect(envOf(spec)["SANKHYA_CA_FILE"]).toBe("/etc/erp-ca/ca.crt");
+    });
+
+    it("keeps the database CA on NODE_EXTRA_CA_CERTS and does not widen it to the corporate CA", () => {
+      const env = envOf(mcp(render(["--set", "mcp.erpCa.configMapName=erp-ca"])));
+      expect(env["NODE_EXTRA_CA_CERTS"]).toBe("/etc/postgres-ca/ca.crt");
+    });
+
+    it("never gives the UI process the ERP CA (it has no route to the ERP)", () => {
+      const admin = render(["--set", "mcp.erpCa.configMapName=erp-ca"]).find(
+        (x) => x["kind"] === "Deployment" && x["metadata"].name === "mcp-sankhya-admin",
+      )!["spec"].template.spec;
+      expect(JSON.stringify(admin)).not.toContain("erp-ca");
+    });
+
+    it("refuses an invalid name and any other key under erpCa", () => {
+      expect(renderError(["--set", "mcp.erpCa.configMapName=Bad_Name"])).toMatch(/configMapName/);
+      expect(renderError(["--set", "mcp.erpCa.pem=x"])).toMatch(
+        /(Additional property pem is not allowed|additional properties .pem. not allowed)/i,
+      );
+    });
+
+    it("does not put a certificate or a key in values: only the name of a ConfigMap", () => {
+      expect(values).not.toMatch(/BEGIN (CERTIFICATE|PRIVATE KEY)/);
+    });
+  });
+
   it("renders exactly the kinds the deploy Role is allowed to manage", () => {
     const role = parse(readFileSync("deploy/arc/rbac.yaml", "utf8").split(/^---$/m)[1]!) as Doc;
     const granted = new Set<string>();
