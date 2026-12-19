@@ -48,16 +48,19 @@ vez que o chart toca um cluster.
 
 ## 1. Imagens (publicadas e conferidas)
 
-Publicadas no GHCR pelo `release` da `main` em `0deb576` (execução 50411686377). Os digests abaixo foram resolvidos
-direto no registry, **de forma anônima** (os dois pacotes estão públicos, e as tags `sha256-<digest>.sig` das duas
-assinaturas existem):
+Publicadas no GHCR pelo `release` da `main` em `3c615de` (execução 50424013634, 2.ª tentativa). Esta versão **traz a
+confiança na CA interna do ERP** (`mcp.erpCa.configMapName`); as imagens anteriores (`0deb576`) não a têm e não servem
+com o ERP atrás do AD CS. Os digests abaixo foram resolvidos direto no registry, **de forma anônima**, pela tag
+`sha-3c615deba08947b766931d6603733daa5dd7c4d24ee37d29fc0298d281e3ce68` (os dois pacotes estão públicos, e a tag
+`sha256-<digest>.sig` de cada assinatura existe):
 
 | Imagem | Digest |
 |---|---|
-| `ghcr.io/aykotechnology/mcpsankhyaaddon/mcp` | `sha256:eb096e8b3339cf97c7f368f1a5adf7eb2d772273b9eb0f861bbe4ebaefa46484` |
-| `ghcr.io/aykotechnology/mcpsankhyaaddon/admin` | `sha256:0b93fac21fca3485728f349d3af23cf8e4090d1c6e8b394026be16eaff9efdcd` |
+| `ghcr.io/aykotechnology/mcpsankhyaaddon/mcp` | `sha256:829382cb8dfd449e59591ea7bd747342561f4a6092326037b23cd2b796fe1945` |
+| `ghcr.io/aykotechnology/mcpsankhyaaddon/admin` | `sha256:413d0cc07bd2fe55a0b148af0c76d887841e010990646ef3b615428b7b75f1a5` |
 
-A existência da assinatura não é a verificação dela. Verifique **na sua máquina** antes de instalar:
+Uma nova publicação na `main` gera novos digests: use sempre os da execução do `release` que você quer instalar (a tag
+`sha-<commit>` aponta para eles). A existência da assinatura não é a verificação dela. Verifique **na sua máquina** antes de instalar:
 
 ```bash
 for img in mcp admin; do
@@ -106,8 +109,8 @@ Copie `deploy/helm/mcp-sankhya/values-prd.yaml` para um arquivo **fora do reposi
 
 ```bash
 helm upgrade --install mcp-sankhya deploy/helm/mcp-sankhya -n mcp-sankhya -f /seguro/values-teste.yaml \
-  --set mcp.image.digest=sha256:eb096e8b3339cf97c7f368f1a5adf7eb2d772273b9eb0f861bbe4ebaefa46484 \
-  --set admin.image.digest=sha256:0b93fac21fca3485728f349d3af23cf8e4090d1c6e8b394026be16eaff9efdcd
+  --set mcp.image.digest=sha256:829382cb8dfd449e59591ea7bd747342561f4a6092326037b23cd2b796fe1945 \
+  --set admin.image.digest=sha256:413d0cc07bd2fe55a0b148af0c76d887841e010990646ef3b615428b7b75f1a5
 kubectl -n mcp-sankhya rollout status deploy/mcp-sankhya deploy/mcp-sankhya-admin
 ```
 
